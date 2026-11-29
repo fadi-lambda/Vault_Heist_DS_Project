@@ -5,9 +5,12 @@
 #include "Level1_2.h"
 #include "Level2_1.h"
 #include "Level2_2.h"
+#include "Level3_1.h"
 #include "Level3_2.h"
+#include "Level4_1.h"
 #include "LevelManager.h"
 #include "StatePanel.h"
+#include "UnionFind.h"
 
 #include <limits>
 #include <string>
@@ -547,4 +550,206 @@ TEST(EscapeNetworkLevel3_2Test, PowerTheDistrictPredefinedGraph) {
     EXPECT_TRUE(Level3_2::verifyPlayerSelection(g, ids));
     EXPECT_FALSE(Level3_2::verifyPlayerSelection(g, {0, 1, 2, 3, 4})); // has cycle 0-1-2
     EXPECT_FALSE(Level3_2::verifyPlayerSelection(g, {0, 2, 3}));       // too few
+}
+
+// =============================================================================
+// Union-Find & Kruskal's MST (Act 3 Mission 1)
+// =============================================================================
+
+TEST(EscapeNetworkUnionFindTest, FindUniteConnectedAndBounds) {
+    UnionFind uf(5);
+    EXPECT_EQ(uf.getComponentCount(), 5);
+    EXPECT_EQ(uf.find(0), 0);
+    EXPECT_FALSE(uf.connected(0, 1));
+
+    EXPECT_TRUE(uf.unite(0, 1));
+    EXPECT_FALSE(uf.unite(0, 1)); // already connected
+    EXPECT_TRUE(uf.connected(0, 1));
+    EXPECT_EQ(uf.getComponentCount(), 4);
+
+    EXPECT_TRUE(uf.unite(2, 3));
+    EXPECT_TRUE(uf.unite(1, 3));
+    EXPECT_TRUE(uf.connected(0, 2));
+    EXPECT_EQ(uf.find(0), uf.find(3));
+    EXPECT_EQ(uf.getComponentCount(), 2);
+
+    // Out-of-range guards
+    EXPECT_EQ(uf.find(-1), -1);
+    EXPECT_EQ(uf.find(5), -1);
+    EXPECT_FALSE(uf.unite(-1, 2));
+    EXPECT_FALSE(uf.connected(0, 99));
+}
+
+TEST(EscapeNetworkKruskalTest, ConnectedGraphMatchesPrimAndIsAcyclic) {
+    Graph g = makeGraph(5);
+    g.addEdge(0, 1, 2.0);
+    g.addEdge(0, 3, 6.0);
+    g.addEdge(1, 2, 3.0);
+    g.addEdge(1, 3, 8.0);
+    g.addEdge(1, 4, 5.0);
+    g.addEdge(2, 4, 7.0);
+    g.addEdge(3, 4, 9.0);
+
+    KruskalResult kr = kruskal(g);
+    PrimResult pr = prim(g, 0);
+
+    EXPECT_FALSE(kr.graphDisconnected);
+    EXPECT_EQ(kr.graphDisconnected, pr.graphDisconnected);
+    ASSERT_EQ(kr.mstEdges.size(), 4u); // V - 1
+    EXPECT_DOUBLE_EQ(totalWeight(kr.mstEdges), 16.0);
+    EXPECT_DOUBLE_EQ(totalWeight(kr.mstEdges), totalWeight(pr.mstEdges));
+
+    int components = 0;
+    EXPECT_TRUE(isAcyclic(kr.mstEdges, 5, components));
+    EXPECT_EQ(components, 1);
+}
+
+TEST(EscapeNetworkKruskalTest, DisconnectedGraphMatchesPrimForestBehavior) {
+    Graph g = makeGraph(6);
+    g.addEdge(0, 1, 1.0);
+    g.addEdge(1, 2, 2.0);
+    g.addEdge(0, 2, 5.0);
+    g.addEdge(3, 4, 4.0);
+    // vertex 5 isolated -> 3 components
+
+    KruskalResult kr = kruskal(g);
+    PrimResult pr = prim(g, 0);
+
+    EXPECT_TRUE(kr.graphDisconnected);
+    EXPECT_EQ(kr.graphDisconnected, pr.graphDisconnected);
+    ASSERT_EQ(kr.mstEdges.size(), 3u); // V - C = 6 - 3
+    EXPECT_EQ(kr.mstEdges.size(), pr.mstEdges.size());
+    EXPECT_DOUBLE_EQ(totalWeight(kr.mstEdges), 7.0);
+    EXPECT_DOUBLE_EQ(totalWeight(kr.mstEdges), totalWeight(pr.mstEdges));
+
+    int components = 0;
+    EXPECT_TRUE(isAcyclic(kr.mstEdges, 6, components));
+    EXPECT_EQ(components, 3);
+}
+
+TEST(EscapeNetworkKruskalTest, SingleVertexAndEmptyGraph) {
+    Graph empty;
+    KruskalResult r0 = kruskal(empty);
+    EXPECT_TRUE(r0.mstEdges.empty());
+    EXPECT_FALSE(r0.graphDisconnected);
+
+    Graph one = makeGraph(1);
+    KruskalResult r1 = kruskal(one);
+    EXPECT_TRUE(r1.mstEdges.empty());
+    EXPECT_FALSE(r1.graphDisconnected);
+}
+
+TEST(EscapeNetworkLevel3_1Test, BuildTheTunnelPredefinedGraph) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level3_1::loadPredefinedGraph(g, meta, err)) << err;
+    EXPECT_EQ(meta.levelId, 31);
+    EXPECT_TRUE(g.isConnected());
+
+    TunnelPlanReport report = Level3_1::computeTunnelPlan(g);
+    PrimResult primRef = prim(g, 0);
+    EXPECT_FALSE(report.graphDisconnected);
+    ASSERT_EQ(static_cast<int>(report.mstEdges.size()), g.getVertexCount() - 1);
+    EXPECT_DOUBLE_EQ(report.totalWeight, 11.0);
+    EXPECT_DOUBLE_EQ(report.totalWeight, totalWeight(primRef.mstEdges));
+
+    int components = 0;
+    EXPECT_TRUE(isAcyclic(report.mstEdges, g.getVertexCount(), components));
+    EXPECT_EQ(components, 1);
+
+    std::vector<int> ids;
+    for (const Edge& e : report.mstEdges) {
+        ids.push_back(e.id);
+    }
+    EXPECT_TRUE(Level3_1::verifyPlayerSelection(g, ids));
+    EXPECT_FALSE(Level3_1::verifyPlayerSelection(g, {0, 1, 2, 4, 5})); // cycle 0-1-2
+    EXPECT_FALSE(Level3_1::verifyPlayerSelection(g, {0, 2, 5}));       // too few
+}
+
+// =============================================================================
+// Kahn's Topological Sort (Act 4 Mission 1)
+// =============================================================================
+
+TEST(EscapeNetworkKahnTopoSortTest, MultipleValidTopologicalOrdersAccepted) {
+    // Diamond + independent source: 0->2, 1->2, 1->3, 2->4, 3->4
+    Graph g = makeGraph(5);
+    g.addEdge(0, 2, 1.0, 0.0, true);
+    g.addEdge(1, 2, 1.0, 0.0, true);
+    g.addEdge(1, 3, 1.0, 0.0, true);
+    g.addEdge(2, 4, 1.0, 0.0, true);
+    g.addEdge(3, 4, 1.0, 0.0, true);
+
+    TopoSortResult r = kahnTopoSort(g);
+    EXPECT_FALSE(r.hasCycle);
+    ASSERT_EQ(r.order.size(), 5u);
+    EXPECT_TRUE(Level4_1::isValidTopologicalOrder(g, r.order));
+
+    // Other valid topological orders must also be recognized as valid.
+    EXPECT_TRUE(Level4_1::isValidTopologicalOrder(g, {1, 3, 0, 2, 4}));
+    EXPECT_TRUE(Level4_1::isValidTopologicalOrder(g, {1, 0, 3, 2, 4}));
+
+    // Invalid orders: prerequisite violated, duplicate vertex, wrong length.
+    EXPECT_FALSE(Level4_1::isValidTopologicalOrder(g, {2, 0, 1, 3, 4}));
+    EXPECT_FALSE(Level4_1::isValidTopologicalOrder(g, {0, 1, 2, 3, 3}));
+    EXPECT_FALSE(Level4_1::isValidTopologicalOrder(g, {0, 1, 2, 3}));
+}
+
+TEST(EscapeNetworkKahnTopoSortTest, DetectsDirectedCycleAndSelfLoop) {
+    Graph cyclic = makeGraph(4);
+    cyclic.addEdge(0, 1, 1.0, 0.0, true);
+    cyclic.addEdge(1, 2, 1.0, 0.0, true);
+    cyclic.addEdge(2, 0, 1.0, 0.0, true); // cycle 0->1->2->0
+    cyclic.addEdge(2, 3, 1.0, 0.0, true);
+
+    TopoSortResult r = kahnTopoSort(cyclic);
+    EXPECT_TRUE(r.hasCycle);
+    EXPECT_TRUE(r.order.empty());
+
+    Graph selfLoop = makeGraph(2);
+    selfLoop.addEdge(0, 1, 1.0, 0.0, true);
+    selfLoop.addEdge(1, 1, 1.0, 0.0, true);
+    TopoSortResult rLoop = kahnTopoSort(selfLoop);
+    EXPECT_TRUE(rLoop.hasCycle);
+    EXPECT_TRUE(rLoop.order.empty());
+}
+
+TEST(EscapeNetworkKahnTopoSortTest, RejectsUndirectedGraphAsCycle) {
+    Graph undirected = makeGraph(3);
+    undirected.addEdge(0, 1, 1.0, 0.0, false);
+    undirected.addEdge(1, 2, 1.0, 0.0, false);
+
+    TopoSortResult r = kahnTopoSort(undirected);
+    EXPECT_TRUE(r.hasCycle);
+    EXPECT_TRUE(r.order.empty());
+    EXPECT_FALSE(Level4_1::isValidTopologicalOrder(undirected, {0, 1, 2}));
+}
+
+TEST(EscapeNetworkKahnTopoSortTest, EmptyAndSingleVertexGraphs) {
+    Graph empty;
+    TopoSortResult r0 = kahnTopoSort(empty);
+    EXPECT_FALSE(r0.hasCycle);
+    EXPECT_TRUE(r0.order.empty());
+
+    Graph one = makeGraph(1);
+    TopoSortResult r1 = kahnTopoSort(one);
+    EXPECT_FALSE(r1.hasCycle);
+    EXPECT_EQ(r1.order, std::vector<int>({0}));
+}
+
+TEST(EscapeNetworkLevel4_1Test, ScheduleTheHeistPredefinedDag) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level4_1::loadPredefinedGraph(g, meta, err)) << err;
+    EXPECT_EQ(meta.levelId, 41);
+
+    HeistScheduleReport report = Level4_1::computeSchedule(g);
+    EXPECT_FALSE(report.hasCycle);
+    ASSERT_EQ(static_cast<int>(report.order.size()), g.getVertexCount());
+    EXPECT_TRUE(Level4_1::isValidTopologicalOrder(g, report.order));
+
+    // Multiple valid topological orders exist for level_4_1.json.
+    EXPECT_TRUE(Level4_1::isValidTopologicalOrder(g, {1, 0, 3, 2, 4, 5}));
+    EXPECT_FALSE(Level4_1::isValidTopologicalOrder(g, {2, 0, 1, 3, 4, 5}));
 }

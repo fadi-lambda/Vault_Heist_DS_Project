@@ -82,4 +82,38 @@ struct PrimResult {
 // then from each remaining unvisited vertex in id order to cover the forest.
 PrimResult prim(const Graph& graph, int startVertexId = 0);
 
+// -----------------------------------------------------------------------------
+// Kruskal's MST (O(E log E) via edge sort + Union-Find). Every edge is treated
+// as undirected; self-loops are ignored.
+//
+// DISCONNECTED-GRAPH BEHAVIOR (matches PrimResult exactly):
+//   graphDisconnected = true AND mstEdges holds the minimum spanning FOREST
+//   (V - C edges for C components). Connected graph -> graphDisconnected = false
+//   and V - 1 edges. Empty graph -> no edges, flag false.
+// -----------------------------------------------------------------------------
+struct KruskalResult {
+    std::vector<Edge> mstEdges;      // in the order Kruskal accepted them
+    bool graphDisconnected = false;
+};
+
+KruskalResult kruskal(const Graph& graph);
+
+// -----------------------------------------------------------------------------
+// Kahn's Topological Sort (O(V + E), in-degree + queue).
+//
+// DIRECTED-ONLY & CYCLE BEHAVIOR:
+//   - Works only on directed graphs. If any edge has directed == false, an
+//     undirected edge violates the DAG assumption (equivalent to a 2-cycle),
+//     so hasCycle = true and order is returned empty.
+//   - If a directed cycle is detected (fewer than V vertices peeled when the
+//     zero-in-degree queue empties), hasCycle = true and order is cleared
+//     (returned empty) so callers never consume a partial ordering as valid.
+// -----------------------------------------------------------------------------
+struct TopoSortResult {
+    std::vector<int> order;
+    bool hasCycle = false;
+};
+
+TopoSortResult kahnTopoSort(const Graph& graph);
+
 } // namespace EscapeNetwork

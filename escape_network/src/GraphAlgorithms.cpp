@@ -1,5 +1,7 @@
 #include "GraphAlgorithms.h"
+#include "UnionFind.h"
 
+#include <algorithm>
 #include <deque>
 #include <functional>
 #include <limits>
@@ -361,6 +363,94 @@ PrimResult prim(const Graph& graph, int startVertexId) {
 
     // Documented rule: disconnected -> flag set, mstEdges = spanning forest.
     result.graphDisconnected = componentCount > 1;
+    return result;
+}
+
+KruskalResult kruskal(const Graph& graph) {
+    KruskalResult result;
+    const int n = graph.getVertexCount();
+    if (n == 0) {
+        return result;
+    }
+
+    std::vector<Edge> sortedEdges;
+    sortedEdges.reserve(graph.getEdges().size());
+    for (const Edge& e : graph.getEdges()) {
+        if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to) || e.from == e.to) {
+            continue; // ignore invalid endpoints and self-loops
+        }
+        sortedEdges.push_back(e);
+    }
+
+    std::sort(sortedEdges.begin(), sortedEdges.end(), [](const Edge& a, const Edge& b) {
+        if (a.weight != b.weight) {
+            return a.weight < b.weight;
+        }
+        return a.id < b.id;
+    });
+
+    UnionFind uf(n);
+    for (const Edge& e : sortedEdges) {
+        if (uf.unite(e.from, e.to)) {
+            result.mstEdges.push_back(e);
+            if (static_cast<int>(result.mstEdges.size()) == n - 1) {
+                break; // full spanning tree complete
+            }
+        }
+    }
+
+    // Matches PrimResult rule: disconnected -> flag set, mstEdges = spanning forest.
+    result.graphDisconnected = uf.getComponentCount() > 1;
+    return result;
+}
+
+TopoSortResult kahnTopoSort(const Graph& graph) {
+    TopoSortResult result;
+    const int n = graph.getVertexCount();
+    if (n == 0) {
+        return result;
+    }
+
+    std::vector<std::vector<int>> directedAdj(n);
+    std::vector<int> inDegree(n, 0);
+
+    for (const Edge& e : graph.getEdges()) {
+        if (!e.directed) {
+            // Undirected edge violates the DAG assumption.
+            result.hasCycle = true;
+            return result;
+        }
+        if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to)) {
+            continue;
+        }
+        directedAdj[e.from].push_back(e.to);
+        ++inDegree[e.to];
+    }
+
+    std::queue<int> zeroInDegree;
+    for (int v = 0; v < n; ++v) {
+        if (inDegree[v] == 0) {
+            zeroInDegree.push(v);
+        }
+    }
+
+    result.order.reserve(n);
+    while (!zeroInDegree.empty()) {
+        const int u = zeroInDegree.front();
+        zeroInDegree.pop();
+        result.order.push_back(u);
+
+        for (int v : directedAdj[u]) {
+            if (--inDegree[v] == 0) {
+                zeroInDegree.push(v);
+            }
+        }
+    }
+
+    if (static_cast<int>(result.order.size()) != n) {
+        result.hasCycle = true;
+        result.order.clear();
+    }
     return result;
 }
 
