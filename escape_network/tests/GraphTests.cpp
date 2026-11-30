@@ -1,7 +1,11 @@
 #include <gtest/gtest.h>
 
 #include "Graph.h"
+#include "GraphAlgorithms.h"
 #include "Level1_1.h"
+#include "Level3_2.h"
+#include "Level4_1.h"
+#include "Level4_2.h"
 #include "LevelManager.h"
 #include "ScoreManager.h"
 #include "Validator.h"
@@ -255,4 +259,82 @@ TEST(EscapeNetworkLevelManagerTest, AllTenPredefinedLevelsLoadCleanly) {
         EXPECT_GE(g.getVertexCount(), 5);
         EXPECT_GE(g.getEdgeCount(), 5);
     }
+}
+
+// =============================================================================
+// Day 4-6: Bipartite Check (Level 4.2) & Independent Validators
+// =============================================================================
+
+TEST(EscapeNetworkBipartiteTest, Level4_2EvenCycleIsBipartite) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level4_2::loadPredefinedGraph(g, meta, err)) << err;
+
+    CrewAssignmentReport rep = Level4_2::computeCrewAssignment(g);
+    EXPECT_TRUE(rep.isBipartite);
+    EXPECT_EQ(rep.conflictU, -1);
+    EXPECT_EQ(rep.conflictV, -1);
+    EXPECT_TRUE(Level4_2::verifyPlayerColoring(g, rep.colors, rep.vertexCount));
+
+    Validator validator;
+    EXPECT_TRUE(validator.validateBipartite(g, rep.colors, rep.vertexCount).valid);
+}
+
+TEST(EscapeNetworkBipartiteTest, OddCycleDetectsConflict) {
+    Graph g;
+    for (int i = 0; i < 3; ++i) g.addVertex("V" + std::to_string(i), 0.f, 0.f);
+    g.addEdge(0, 1, 1.0, 0.0, false);
+    g.addEdge(1, 2, 1.0, 0.0, false);
+    g.addEdge(2, 0, 1.0, 0.0, false);
+
+    CrewAssignmentReport rep = Level4_2::computeCrewAssignment(g);
+    EXPECT_FALSE(rep.isBipartite);
+    EXPECT_GE(rep.conflictU, 0);
+    EXPECT_GE(rep.conflictV, 0);
+
+    int badColors[3] = { 0, 1, 0 };
+    EXPECT_FALSE(Level4_2::verifyPlayerColoring(g, badColors, 3));
+    Validator validator;
+    EXPECT_FALSE(validator.validateBipartite(g, badColors, 3).valid);
+}
+
+TEST(EscapeNetworkValidatorTest, ValidatesPrimMSTAndRejectsCyclesOrWrongWeight) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level3_2::loadPredefinedGraph(g, meta, err)) << err;
+
+    PowerGridReport rep = Level3_2::computePowerGrid(g, 0);
+    ASSERT_FALSE(rep.graphDisconnected);
+    int edgeIds[16];
+    int eCount = 0;
+    for (std::size_t i = 0; i < rep.mstEdges.size() && eCount < 16; ++i) {
+        edgeIds[eCount++] = rep.mstEdges[i].id;
+    }
+
+    Validator validator;
+    EXPECT_TRUE(validator.validateMST(g, edgeIds, eCount, rep.totalWeight).valid);
+    EXPECT_FALSE(validator.validateMST(g, edgeIds, eCount, rep.totalWeight + 5.0).valid);
+    EXPECT_FALSE(validator.validateMST(g, edgeIds, eCount - 1, rep.totalWeight).valid);
+}
+
+TEST(EscapeNetworkValidatorTest, ValidatesTopologicalOrderAndRejectsBackwardsEdge) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level4_1::loadPredefinedGraph(g, meta, err)) << err;
+
+    HeistScheduleReport rep = Level4_1::computeSchedule(g);
+    ASSERT_FALSE(rep.hasCycle);
+    ASSERT_EQ(static_cast<int>(rep.order.size()), g.getVertexCount());
+
+    Validator validator;
+    EXPECT_TRUE(validator.validateTopologicalOrder(g, &rep.order[0], static_cast<int>(rep.order.size())).valid);
+
+    // Reverse order violates directed prerequisites
+    int rev[16];
+    int n = static_cast<int>(rep.order.size());
+    for (int i = 0; i < n; ++i) rev[i] = rep.order[n - 1 - i];
+    EXPECT_FALSE(validator.validateTopologicalOrder(g, rev, n).valid);
 }

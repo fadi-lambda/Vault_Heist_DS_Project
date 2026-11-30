@@ -11,6 +11,7 @@ add_executable(EscapeNetwork_Tests
     ${PROJECT_SOURCE_DIR}/escape_network/src/Level3_1.cpp
     ${PROJECT_SOURCE_DIR}/escape_network/src/Level3_2.cpp
     ${PROJECT_SOURCE_DIR}/escape_network/src/Level4_1.cpp
+    ${PROJECT_SOURCE_DIR}/escape_network/src/Level4_2.cpp
     ${PROJECT_SOURCE_DIR}/escape_network/src/StatePanel.cpp
     ${PROJECT_SOURCE_DIR}/escape_network/src/Json.cpp
     ${PROJECT_SOURCE_DIR}/escape_network/src/LevelManager.cpp

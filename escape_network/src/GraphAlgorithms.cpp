@@ -454,4 +454,64 @@ TopoSortResult kahnTopoSort(const Graph& graph) {
     return result;
 }
 
+bool bipartiteCheck(const Graph& graph,
+                    int* outColors,
+                    int maxVertices,
+                    int& outConflictU,
+                    int& outConflictV) {
+    outConflictU = -1;
+    outConflictV = -1;
+    const int n = graph.getVertexCount();
+    if (n == 0) return true;
+    if (!outColors || maxVertices < n) return false;
+
+    for (int i = 0; i < n; ++i) {
+        outColors[i] = -1;
+    }
+
+    int* queue = new int[n];
+    for (int start = 0; start < n; ++start) {
+        if (outColors[start] != -1) continue;
+
+        int front = 0, back = 0;
+        outColors[start] = 0;
+        queue[back++] = start;
+
+        while (front < back) {
+            int u = queue[front++];
+            const auto& nbrs = graph.getNeighbors(u);
+            for (std::size_t i = 0; i < nbrs.size(); ++i) {
+                int v = nbrs[i].to;
+                if (v < 0 || v >= n) continue;
+                if (outColors[v] == -1) {
+                    outColors[v] = 1 - outColors[u];
+                    queue[back++] = v;
+                } else if (outColors[v] == outColors[u]) {
+                    outConflictU = u;
+                    outConflictV = v;
+                    delete[] queue;
+                    return false;
+                }
+            }
+        }
+    }
+
+    const int eCount = graph.getEdgeCount();
+    for (int i = 0; i < eCount; ++i) {
+        const Edge* e = graph.getEdge(i);
+        if (!e) continue;
+        if (e->from >= 0 && e->from < n && e->to >= 0 && e->to < n) {
+            if (outColors[e->from] == outColors[e->to]) {
+                outConflictU = e->from;
+                outConflictV = e->to;
+                delete[] queue;
+                return false;
+            }
+        }
+    }
+
+    delete[] queue;
+    return true;
+}
+
 } // namespace EscapeNetwork

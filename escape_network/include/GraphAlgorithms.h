@@ -116,4 +116,16 @@ struct TopoSortResult {
 
 TopoSortResult kahnTopoSort(const Graph& graph);
 
+// -----------------------------------------------------------------------------
+// Bipartite Check (BFS Two-Colouring, O(V + E)).
+// Writes 0 or 1 per vertex into `outColors[0..V-1]` (-1 if unreached/error).
+// If an odd cycle (same-colour edge) exists, sets `outConflictU`/`outConflictV`
+// to the conflicting edge endpoints and returns false.
+// -----------------------------------------------------------------------------
+bool bipartiteCheck(const Graph& graph,
+                    int* outColors,
+                    int maxVertices,
+                    int& outConflictU,
+                    int& outConflictV);
+
 } // namespace EscapeNetwork
