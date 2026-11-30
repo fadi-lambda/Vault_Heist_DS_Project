@@ -8,6 +8,8 @@
 #include "Level3_1.h"
 #include "Level3_2.h"
 #include "Level4_1.h"
+#include "Level4_2.h"
+#include "Level5_1.h"
 #include "LevelManager.h"
 #include "StatePanel.h"
 #include "UnionFind.h"
@@ -752,4 +754,202 @@ TEST(EscapeNetworkLevel4_1Test, ScheduleTheHeistPredefinedDag) {
     // Multiple valid topological orders exist for level_4_1.json.
     EXPECT_TRUE(Level4_1::isValidTopologicalOrder(g, {1, 0, 3, 2, 4, 5}));
     EXPECT_FALSE(Level4_1::isValidTopologicalOrder(g, {2, 0, 1, 3, 4, 5}));
+}
+
+// =============================================================================
+// Bipartite Check (Act 4 Mission 2)
+// =============================================================================
+
+TEST(EscapeNetworkBipartiteTest, TreeAndEvenCycleAreBipartite) {
+    Graph tree = makeConnectedTree();
+    BipartiteResult rTree = checkBipartite(tree);
+    EXPECT_TRUE(rTree.isBipartite);
+    ASSERT_EQ(rTree.color.size(), static_cast<size_t>(tree.getVertexCount()));
+    for (int c : rTree.color) {
+        EXPECT_TRUE(c == 0 || c == 1);
+    }
+    EXPECT_TRUE(Level4_2::verifyCrewSplit(tree, rTree.color));
+
+    // Even cycle (length 6)
+    Graph evenCycle = makeGraph(6);
+    for (int i = 0; i < 6; ++i) {
+        evenCycle.addEdge(i, (i + 1) % 6, 1.0);
+    }
+    BipartiteResult rEven = checkBipartite(evenCycle);
+    EXPECT_TRUE(rEven.isBipartite);
+    ASSERT_EQ(rEven.color.size(), 6u);
+    for (int c : rEven.color) {
+        EXPECT_TRUE(c == 0 || c == 1);
+    }
+    EXPECT_TRUE(Level4_2::verifyCrewSplit(evenCycle, rEven.color));
+}
+
+TEST(EscapeNetworkBipartiteTest, OddCycleIsNotBipartite) {
+    Graph oddCycle = makeGraph(5);
+    for (int i = 0; i < 5; ++i) {
+        oddCycle.addEdge(i, (i + 1) % 5, 1.0);
+    }
+
+    BipartiteResult r = checkBipartite(oddCycle);
+    EXPECT_FALSE(r.isBipartite);
+    ASSERT_EQ(r.color.size(), 5u);
+    for (int c : r.color) {
+        EXPECT_TRUE(c == 0 || c == 1);
+    }
+    EXPECT_FALSE(Level4_2::verifyCrewSplit(oddCycle, r.color));
+}
+
+TEST(EscapeNetworkBipartiteTest, DisconnectedBipartitePlusNonBipartiteColorsAllComponents) {
+    // Component 0 (vertices 0..3): bipartite 4-cycle.
+    // Component 1 (vertices 4..6): non-bipartite 3-cycle.
+    // Component 2 (vertex 7): isolated vertex.
+    Graph g = makeGraph(8);
+    g.addEdge(0, 1, 1.0);
+    g.addEdge(1, 2, 1.0);
+    g.addEdge(2, 3, 1.0);
+    g.addEdge(3, 0, 1.0);
+
+    g.addEdge(4, 5, 1.0);
+    g.addEdge(5, 6, 1.0);
+    g.addEdge(6, 4, 1.0);
+
+    BipartiteResult r = checkBipartite(g);
+    EXPECT_FALSE(r.isBipartite);
+    ASSERT_EQ(r.color.size(), 8u);
+    for (int c : r.color) {
+        EXPECT_TRUE(c == 0 || c == 1); // every component visited and colored
+    }
+
+    // Also test non-bipartite component at vertex 0 followed by bipartite component:
+    // conflict in component 0 must NOT skip coloring component 1.
+    Graph g2 = makeGraph(5);
+    g2.addEdge(0, 1, 1.0);
+    g2.addEdge(1, 2, 1.0);
+    g2.addEdge(2, 0, 1.0); // triangle at 0..2
+    g2.addEdge(3, 4, 1.0); // bipartite edge at 3..4
+
+    BipartiteResult r2 = checkBipartite(g2);
+    EXPECT_FALSE(r2.isBipartite);
+    ASSERT_EQ(r2.color.size(), 5u);
+    for (int c : r2.color) {
+        EXPECT_TRUE(c == 0 || c == 1);
+    }
+    EXPECT_NE(r2.color[3], r2.color[4]);
+}
+
+TEST(EscapeNetworkLevel4_2Test, CrewAssignmentPredefinedGraph) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level4_2::loadPredefinedGraph(g, meta, err)) << err;
+    EXPECT_EQ(meta.levelId, 42);
+
+    CrewAssignmentReport report = Level4_2::checkCrewAssignment(g);
+    EXPECT_TRUE(report.isBipartite);
+    ASSERT_EQ(static_cast<int>(report.color.size()), g.getVertexCount());
+    EXPECT_TRUE(Level4_2::verifyCrewSplit(g, report.color));
+
+    // Inverted team labels are equally valid; same-team conflict is rejected.
+    std::vector<int> flipped = report.color;
+    for (int& c : flipped) {
+        c = 1 - c;
+    }
+    EXPECT_TRUE(Level4_2::verifyCrewSplit(g, flipped));
+    EXPECT_FALSE(Level4_2::verifyCrewSplit(g, {0, 0, 0, 0, 0, 0}));
+    EXPECT_FALSE(Level4_2::verifyCrewSplit(g, {0, 1, 0, 1, 0, -1}));
+    EXPECT_FALSE(Level4_2::verifyCrewSplit(g, {0, 1}));
+}
+
+// =============================================================================
+// Bridges & Articulation Points (Act 5 Mission 1)
+// =============================================================================
+
+TEST(EscapeNetworkBridgeArticulationTest, SimplePathAllEdgesAreBridgesAndInternalVerticesAreAPs) {
+    // 0 - 1 - 2 - 3
+    Graph g = makeGraph(4);
+    const int e0 = g.addEdge(0, 1, 1.0);
+    const int e1 = g.addEdge(1, 2, 1.0);
+    const int e2 = g.addEdge(2, 3, 1.0);
+
+    BridgeArticulationResult r = findBridgesAndArticulationPoints(g);
+    ASSERT_EQ(r.bridges.size(), 3u);
+    EXPECT_EQ(r.bridges[0].id, e0);
+    EXPECT_EQ(r.bridges[1].id, e1);
+    EXPECT_EQ(r.bridges[2].id, e2);
+    EXPECT_EQ(r.articulationPoints, std::vector<int>({1, 2}));
+}
+
+TEST(EscapeNetworkBridgeArticulationTest, CycleHasNoBridgesAndNoArticulationPoints) {
+    Graph g = makeGraph(4);
+    g.addEdge(0, 1, 1.0);
+    g.addEdge(1, 2, 1.0);
+    g.addEdge(2, 3, 1.0);
+    g.addEdge(3, 0, 1.0);
+
+    BridgeArticulationResult r = findBridgesAndArticulationPoints(g);
+    EXPECT_TRUE(r.bridges.empty());
+    EXPECT_TRUE(r.articulationPoints.empty());
+}
+
+TEST(EscapeNetworkBridgeArticulationTest, DisconnectedNoCutVertexWithBridgeComponent) {
+    // Component 0: triangle 0-1-2-0 (no bridges, no cut vertices)
+    // Component 1: single edge 3-4 (edge 3-4 is a bridge, neither 3 nor 4 is a cut vertex)
+    Graph g = makeGraph(5);
+    g.addEdge(0, 1, 1.0);
+    g.addEdge(1, 2, 1.0);
+    g.addEdge(2, 0, 1.0);
+    const int bridgeId = g.addEdge(3, 4, 1.0);
+
+    BridgeArticulationResult r = findBridgesAndArticulationPoints(g);
+    EXPECT_TRUE(r.articulationPoints.empty());
+    ASSERT_EQ(r.bridges.size(), 1u);
+    EXPECT_EQ(r.bridges[0].id, bridgeId);
+}
+
+TEST(EscapeNetworkBridgeArticulationTest, RootWithMultipleChildrenAndParallelEdges) {
+    // Bowtie at vertex 0: triangles 0-1-2-0 and 0-3-4-0.
+    // Vertex 0 is DFS root with 2 DFS children -> articulation point, 0 bridges.
+    Graph bowtie = makeGraph(5);
+    bowtie.addEdge(0, 1, 1.0);
+    bowtie.addEdge(1, 2, 1.0);
+    bowtie.addEdge(2, 0, 1.0);
+    bowtie.addEdge(0, 3, 1.0);
+    bowtie.addEdge(3, 4, 1.0);
+    bowtie.addEdge(4, 0, 1.0);
+
+    BridgeArticulationResult rBowtie = findBridgesAndArticulationPoints(bowtie);
+    EXPECT_TRUE(rBowtie.bridges.empty());
+    EXPECT_EQ(rBowtie.articulationPoints, std::vector<int>({0}));
+
+    // Parallel edges between 0 and 1, plus single bridge 1-2:
+    // Skipping parent edge by edgeId ensures parallel edges 0-1 are NOT bridges.
+    Graph parallel = makeGraph(3);
+    parallel.addEdge(0, 1, 1.0);
+    parallel.addEdge(0, 1, 1.0);
+    const int bridgeId = parallel.addEdge(1, 2, 1.0);
+
+    BridgeArticulationResult rParallel = findBridgesAndArticulationPoints(parallel);
+    ASSERT_EQ(rParallel.bridges.size(), 1u);
+    EXPECT_EQ(rParallel.bridges[0].id, bridgeId);
+    EXPECT_EQ(rParallel.articulationPoints, std::vector<int>({1}));
+}
+
+TEST(EscapeNetworkLevel5_1Test, FindTheWeakPointPredefinedGraph) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level5_1::loadPredefinedGraph(g, meta, err)) << err;
+    EXPECT_EQ(meta.levelId, 51);
+
+    WeakPointReport report = Level5_1::analyzeWeakPoints(g);
+    // In level_5_1.json: edges 5 (3-4) and 6 (4-5) are bridges; vertices 3 and 4 are APs.
+    ASSERT_EQ(report.bridges.size(), 2u);
+    EXPECT_EQ(report.bridges[0].id, 5);
+    EXPECT_EQ(report.bridges[1].id, 6);
+    EXPECT_EQ(report.articulationPoints, std::vector<int>({3, 4}));
+
+    EXPECT_TRUE(Level5_1::verifyWeakPoints(g, {6, 5}, {4, 3})); // order-independent
+    EXPECT_FALSE(Level5_1::verifyWeakPoints(g, {5}, {3, 4}));
+    EXPECT_FALSE(Level5_1::verifyWeakPoints(g, {5, 6}, {3}));
+    EXPECT_FALSE(Level5_1::verifyWeakPoints(g, {5, 5}, {3, 4}));
 }

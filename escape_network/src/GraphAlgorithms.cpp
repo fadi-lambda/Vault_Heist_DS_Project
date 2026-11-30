@@ -454,4 +454,143 @@ TopoSortResult kahnTopoSort(const Graph& graph) {
     return result;
 }
 
+BipartiteResult checkBipartite(const Graph& graph) {
+    BipartiteResult result;
+    const int n = graph.getVertexCount();
+    result.isBipartite = true;
+    result.color.assign(n, -1);
+    if (n == 0) {
+        return result;
+    }
+
+    // Build undirected adjacency so 2-coloring checks both directions symmetrically.
+    std::vector<std::vector<int>> undirectedAdj(n);
+    for (const Edge& e : graph.getEdges()) {
+        if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to)) {
+            continue;
+        }
+        undirectedAdj[e.from].push_back(e.to);
+        if (e.from != e.to) {
+            undirectedAdj[e.to].push_back(e.from);
+        }
+    }
+
+    std::queue<int> q;
+    for (int start = 0; start < n; ++start) {
+        if (result.color[start] != -1) {
+            continue;
+        }
+        result.color[start] = 0;
+        q.push(start);
+
+        while (!q.empty()) {
+            const int u = q.front();
+            q.pop();
+
+            for (int v : undirectedAdj[u]) {
+                if (result.color[v] == -1) {
+                    result.color[v] = 1 - result.color[u];
+                    q.push(v);
+                } else if (result.color[v] == result.color[u]) {
+                    result.isBipartite = false;
+                }
+            }
+        }
+    }
+
+    return result;
+}
+
+namespace {
+
+void bridgeArticulationDfs(int u,
+                           int parentEdgeId,
+                           bool isRoot,
+                           const Graph& graph,
+                           const std::vector<std::vector<AdjEntry>>& undirectedAdj,
+                           int& timer,
+                           std::vector<int>& disc,
+                           std::vector<int>& low,
+                           std::vector<bool>& isArticulation,
+                           std::vector<Edge>& bridges) {
+    disc[u] = low[u] = timer++;
+    int dfsChildren = 0;
+
+    for (const AdjEntry& entry : undirectedAdj[u]) {
+        // Skip only the exact parent edge by edge ID so parallel edges are
+        // treated as back edges rather than ignored.
+        if (entry.edgeId == parentEdgeId) {
+            continue;
+        }
+        const int v = entry.to;
+        if (disc[v] != -1) {
+            if (disc[v] < low[u]) {
+                low[u] = disc[v];
+            }
+        } else {
+            ++dfsChildren;
+            bridgeArticulationDfs(v, entry.edgeId, false, graph, undirectedAdj,
+                                  timer, disc, low, isArticulation, bridges);
+            if (low[v] < low[u]) {
+                low[u] = low[v];
+            }
+            if (low[v] > disc[u]) {
+                const Edge* edge = graph.getEdge(entry.edgeId);
+                if (edge) {
+                    bridges.push_back(*edge);
+                }
+            }
+            if (!isRoot && low[v] >= disc[u]) {
+                isArticulation[u] = true;
+            }
+        }
+    }
+
+    if (isRoot && dfsChildren >= 2) {
+        isArticulation[u] = true;
+    }
+}
+
+} // namespace
+
+BridgeArticulationResult findBridgesAndArticulationPoints(const Graph& graph) {
+    BridgeArticulationResult result;
+    const int n = graph.getVertexCount();
+    if (n == 0) {
+        return result;
+    }
+
+    std::vector<std::vector<AdjEntry>> undirectedAdj(n);
+    for (const Edge& e : graph.getEdges()) {
+        if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to) || e.from == e.to) {
+            continue; // ignore invalid endpoints and self-loops
+        }
+        undirectedAdj[e.from].push_back(AdjEntry{e.to, e.id});
+        undirectedAdj[e.to].push_back(AdjEntry{e.from, e.id});
+    }
+
+    std::vector<int> disc(n, -1);
+    std::vector<int> low(n, -1);
+    std::vector<bool> isArticulation(n, false);
+    int timer = 0;
+
+    for (int v = 0; v < n; ++v) {
+        if (disc[v] == -1) {
+            bridgeArticulationDfs(v, -1, true, graph, undirectedAdj,
+                                  timer, disc, low, isArticulation, result.bridges);
+        }
+    }
+
+    std::sort(result.bridges.begin(), result.bridges.end(), [](const Edge& a, const Edge& b) {
+        return a.id < b.id;
+    });
+    for (int v = 0; v < n; ++v) {
+        if (isArticulation[v]) {
+            result.articulationPoints.push_back(v);
+        }
+    }
+
+    return result;
+}
+
 } // namespace EscapeNetwork
