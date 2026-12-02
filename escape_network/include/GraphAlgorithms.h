@@ -117,6 +117,7 @@ struct TopoSortResult {
 TopoSortResult kahnTopoSort(const Graph& graph);
 
 // -----------------------------------------------------------------------------
+<<<<<<< HEAD
 // Bipartite Check (BFS Two-Colouring, O(V + E)).
 // Writes 0 or 1 per vertex into `outColors[0..V-1]` (-1 if unreached/error).
 // If an odd cycle (same-colour edge) exists, sets `outConflictU`/`outConflictV`
@@ -127,5 +128,37 @@ bool bipartiteCheck(const Graph& graph,
                     int maxVertices,
                     int& outConflictU,
                     int& outConflictV);
+=======
+// Bipartite Check via BFS 2-Coloring (O(V + E)).
+//
+// DISCONNECTED-GRAPH BEHAVIOR:
+//   Runs BFS 2-coloring across ALL connected components (not just vertex 0),
+//   so every vertex v gets color[v] in {0, 1} (-1 only if unreached/unvisited).
+//   If any edge connects two same-colored vertices, isBipartite = false while
+//   still coloring all remaining reachable components.
+// -----------------------------------------------------------------------------
+struct BipartiteResult {
+    bool isBipartite = true;
+    std::vector<int> color;
+};
+
+BipartiteResult checkBipartite(const Graph& graph);
+
+// -----------------------------------------------------------------------------
+// Bridges & Articulation Points via DFS Low-Link Values (O(V + E)).
+//
+// HANDLES:
+//   - Disconnected graphs: runs DFS from every unvisited vertex.
+//   - Parallel edges: skips the parent edge by edge ID (not vertex ID).
+//   - Root special case: a DFS root is an articulation point iff it has >= 2
+//     DFS tree children.
+// -----------------------------------------------------------------------------
+struct BridgeArticulationResult {
+    std::vector<Edge> bridges;
+    std::vector<int> articulationPoints;
+};
+
+BridgeArticulationResult findBridgesAndArticulationPoints(const Graph& graph);
+>>>>>>> 21a5ef9fa4d366c54adf5370ef12aa2ba401e4f4
 
 } // namespace EscapeNetwork
