@@ -2,6 +2,7 @@
 
 #include "Graph.h"
 #include "GraphAlgorithms.h"
+#include "Level1_1.h"
 #include "Level1_2.h"
 #include "Level2_1.h"
 #include "Level2_2.h"
@@ -11,8 +12,10 @@
 #include "Level4_2.h"
 #include "Level5_1.h"
 #include "LevelManager.h"
+#include "ScoreManager.h"
 #include "StatePanel.h"
 #include "UnionFind.h"
+#include "Validator.h"
 
 #include <limits>
 #include <string>
@@ -952,4 +955,141 @@ TEST(EscapeNetworkLevel5_1Test, FindTheWeakPointPredefinedGraph) {
     EXPECT_FALSE(Level5_1::verifyWeakPoints(g, {5}, {3, 4}));
     EXPECT_FALSE(Level5_1::verifyWeakPoints(g, {5, 6}, {3}));
     EXPECT_FALSE(Level5_1::verifyWeakPoints(g, {5, 5}, {3, 4}));
+}
+
+// =============================================================================
+// Validator (Levels 1.1, 1.2, 2.1, 2.2, 3.1)
+// =============================================================================
+
+TEST(EscapeNetworkValidatorTest, Level1_1AcceptsValidAndRejectsInvalid) {
+    LevelManager manager;
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(manager.loadLevelById(11, g, meta, err)) << err;
+
+    Validator validator;
+    validator.configure(11);
+
+    EXPECT_TRUE(validator.validateStep(g, 0).valid);
+    EXPECT_FALSE(validator.validateStep(g, 99).valid);
+
+    ValidationResult okSummary = validator.validateSubmission(g, {6, 8, 1, 1});
+    EXPECT_TRUE(okSummary.valid);
+    EXPECT_EQ(okSummary.heatCapacity, 0); // not a route mission
+
+    ValidationResult badSummary = validator.validateSubmission(g, {6, 7, 1, 1});
+    EXPECT_FALSE(badSummary.valid);
+    EXPECT_EQ(badSummary.heatCapacity, 0);
+
+    validator.configure(11, 0);
+    EXPECT_TRUE(validator.validateSubmission(g, {1, 2}).valid);
+    EXPECT_FALSE(validator.validateSubmission(g, {1, 3}).valid);
+}
+
+TEST(EscapeNetworkValidatorTest, Level1_2AcceptsValidAndRejectsInvalid) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level1_2::loadPredefinedGraph(g, meta, err)) << err;
+
+    Validator validator;
+    validator.configure(12, 0, -1, Validator::MODE_BFS);
+
+    EXPECT_TRUE(validator.validateStep(g, 0).valid);
+    EXPECT_FALSE(validator.validateStep(g, 2).valid); // wrong BFS step
+    EXPECT_TRUE(validator.validateStep(g, 1).valid);
+    EXPECT_TRUE(validator.validateStep(g, 2).valid);
+    EXPECT_TRUE(validator.validateStep(g, 3).valid);
+
+    ValidationResult okBfs = validator.validateSubmission(g, {0, 1, 2, 3});
+    EXPECT_TRUE(okBfs.valid);
+    EXPECT_EQ(okBfs.heatCapacity, 0); // not a route mission
+
+    EXPECT_FALSE(validator.validateSubmission(g, {0, 2, 1, 3}).valid);
+
+    validator.configure(12, 0, -1, Validator::MODE_DFS);
+    const std::vector<int> expectedDfs = dfsOrder(g, 0);
+    EXPECT_TRUE(validator.validateSubmission(g, expectedDfs).valid);
+    EXPECT_FALSE(validator.validateSubmission(g, {0, 1, 2}).valid);
+
+    EXPECT_TRUE(validator.validateComponentCount(g, 2).valid);
+    EXPECT_FALSE(validator.validateComponentCount(g, 1).valid);
+    EXPECT_TRUE(validator.validateCycleAnswer(g, true).valid);
+    EXPECT_FALSE(validator.validateCycleAnswer(g, false).valid);
+}
+
+TEST(EscapeNetworkValidatorTest, Level2_1AcceptsValidAndRejectsInvalidWithHeatCapacity) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level2_1::loadPredefinedGraph(g, meta, err)) << err;
+
+    Validator validator;
+    validator.configure(21, 0, 5);
+
+    EXPECT_TRUE(validator.validateStep(g, 0).valid);
+    EXPECT_FALSE(validator.validateStep(g, 1).valid); // suboptimal step
+    EXPECT_TRUE(validator.validateStep(g, 2).valid);
+
+    const int expectedHeatCap = ScoreManager::computeRouteHeatCapacity(11.0);
+    ValidationResult ok = validator.validateSubmission(g, {0, 2, 1, 3, 4, 5});
+    EXPECT_TRUE(ok.valid);
+    EXPECT_EQ(ok.heatCapacity, expectedHeatCap);
+
+    ValidationResult bad = validator.validateSubmission(g, {0, 1, 3, 5});
+    EXPECT_FALSE(bad.valid);
+    EXPECT_EQ(bad.heatCapacity, expectedHeatCap);
+}
+
+TEST(EscapeNetworkValidatorTest, Level2_2AcceptsValidAndRejectsInvalidWithHeatCapacity) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level2_2::loadPredefinedGraph(g, meta, err)) << err;
+
+    Validator validator;
+    validator.configure(22, 0, 4);
+
+    EXPECT_TRUE(validator.validateStep(g, 0).valid);
+    EXPECT_FALSE(validator.validateStep(g, 1).valid); // suboptimal step
+    EXPECT_TRUE(validator.validateStep(g, 2).valid);
+
+    const int expectedHeatCap = ScoreManager::computeRouteHeatCapacity(7.0);
+    ValidationResult ok = validator.validateSubmission(g, {0, 2, 1, 3, 4});
+    EXPECT_TRUE(ok.valid);
+    EXPECT_EQ(ok.heatCapacity, expectedHeatCap);
+
+    ValidationResult bad = validator.validateSubmission(g, {0, 2, 4});
+    EXPECT_FALSE(bad.valid);
+    EXPECT_EQ(bad.heatCapacity, expectedHeatCap);
+}
+
+TEST(EscapeNetworkValidatorTest, Level3_1AcceptsValidAndRejectsInvalid) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level3_1::loadPredefinedGraph(g, meta, err)) << err;
+
+    TunnelPlanReport plan = Level3_1::computeTunnelPlan(g);
+    std::vector<int> mstEdgeIds;
+    mstEdgeIds.reserve(plan.mstEdges.size());
+    for (const Edge& e : plan.mstEdges) {
+        mstEdgeIds.push_back(e.id);
+    }
+    ASSERT_EQ(mstEdgeIds.size(), 5u);
+
+    Validator validator;
+    validator.configure(31);
+
+    EXPECT_TRUE(validator.validateStep(g, mstEdgeIds[0]).valid);
+    EXPECT_FALSE(validator.validateStep(g, 999).valid);
+
+    ValidationResult ok = validator.validateSubmission(g, mstEdgeIds);
+    EXPECT_TRUE(ok.valid);
+    EXPECT_EQ(ok.heatCapacity, 0); // not a route mission
+
+    ValidationResult bad = validator.validateSubmission(g, {0, 1, 2, 3});
+    EXPECT_FALSE(bad.valid);
+    EXPECT_EQ(bad.heatCapacity, 0);
 }
