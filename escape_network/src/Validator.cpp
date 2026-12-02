@@ -9,6 +9,11 @@
 #include "Level2_1.h"
 #include "Level2_2.h"
 #include "Level3_1.h"
+#include "Level3_2.h"
+#include "Level4_1.h"
+#include "Level4_2.h"
+#include "Level5_1.h"
+#include "Level5_2.h"
 #include "ScoreManager.h"
 
 namespace EscapeNetwork {
@@ -346,6 +351,107 @@ ValidationResult Validator::validateStep(const Graph& graph, int id) const {
         };
     }
 
+    // -------------------------------------------------------------------------
+    // Level 3.2: Power the District (Prim MST edge step)
+    // -------------------------------------------------------------------------
+    if (activeLevelId_ == Level3_2::LEVEL_ID) {
+        const int start = (sourceVertexId_ >= 0) ? sourceVertexId_ : Level3_2::DEFAULT_START_VERTEX;
+        const PowerGridReport report = Level3_2::computePowerGrid(graph, start);
+        if (report.graphDisconnected) {
+            return ValidationResult{false, "Graph is disconnected; no spanning tree exists"};
+        }
+        if (stepIndex_ < 0 || stepIndex_ >= static_cast<int>(report.mstEdges.size())) {
+            return ValidationResult{false, "Prim MST construction already complete"};
+        }
+        if (report.mstEdges[stepIndex_].id != id) {
+            return ValidationResult{
+                false,
+                "Edge " + std::to_string(id) + " is not the next Prim MST edge"
+            };
+        }
+        ++stepIndex_;
+        return ValidationResult{
+            true,
+            "Valid Prim MST edge " + std::to_string(stepIndex_) + "/" +
+                std::to_string(report.mstEdges.size())
+        };
+    }
+
+    // -------------------------------------------------------------------------
+    // Level 4.1: Schedule the Heist (Kahn's topological sort step)
+    // -------------------------------------------------------------------------
+    if (activeLevelId_ == Level4_1::LEVEL_ID) {
+        const HeistScheduleReport report = Level4_1::computeSchedule(graph);
+        if (report.hasCycle) {
+            return ValidationResult{false, "Directed cycle detected; topological order impossible"};
+        }
+        if (stepIndex_ < 0 || stepIndex_ >= static_cast<int>(report.order.size())) {
+            return ValidationResult{false, "Topological schedule already complete"};
+        }
+        if (report.order[stepIndex_] != id) {
+            return ValidationResult{
+                false,
+                "Vertex " + std::to_string(id) + " is not the next Kahn schedule vertex"
+            };
+        }
+        ++stepIndex_;
+        return ValidationResult{
+            true,
+            "Valid schedule step " + std::to_string(stepIndex_) + "/" +
+                std::to_string(report.order.size())
+        };
+    }
+
+    // -------------------------------------------------------------------------
+    // Level 4.2: Crew Assignment (Bipartite BFS 2-coloring step)
+    // -------------------------------------------------------------------------
+    if (activeLevelId_ == Level4_2::LEVEL_ID) {
+        if (!graph.hasVertex(id)) {
+            return ValidationResult{false, "Invalid vertex ID for Level 4.2"};
+        }
+        const CrewAssignmentReport report = Level4_2::checkCrewAssignment(graph);
+        if (!report.isBipartite) {
+            return ValidationResult{false, "Graph is not bipartite (odd-cycle conflict detected)"};
+        }
+        ++stepIndex_;
+        const int grp = (id < static_cast<int>(report.color.size())) ? report.color[id] : -1;
+        return ValidationResult{
+            true,
+            "Vertex " + std::to_string(id) + " assigned to Team " + (grp == 0 ? "A" : "B")
+        };
+    }
+
+    // -------------------------------------------------------------------------
+    // Level 5.1: Find the Weak Point (Bridge edge or Articulation vertex step)
+    // -------------------------------------------------------------------------
+    if (activeLevelId_ == Level5_1::LEVEL_ID) {
+        const WeakPointReport report = Level5_1::analyzeWeakPoints(graph);
+        for (const Edge& b : report.bridges) {
+            if (b.id == id) {
+                ++stepIndex_;
+                return ValidationResult{true, "Identified bridge edge " + std::to_string(id)};
+            }
+        }
+        for (int ap : report.articulationPoints) {
+            if (ap == id) {
+                ++stepIndex_;
+                return ValidationResult{true, "Identified articulation point " + std::to_string(id)};
+            }
+        }
+        return ValidationResult{false, "ID " + std::to_string(id) + " is neither a bridge nor an articulation point"};
+    }
+
+    // -------------------------------------------------------------------------
+    // Level 5.2: Escape Capacity (Edmonds-Karp max-flow vertex step)
+    // -------------------------------------------------------------------------
+    if (activeLevelId_ == Level5_2::LEVEL_ID) {
+        if (!graph.hasVertex(id)) {
+            return ValidationResult{false, "Invalid vertex ID for Level 5.2"};
+        }
+        ++stepIndex_;
+        return ValidationResult{true, "Augmenting-path vertex " + std::to_string(id) + " recorded"};
+    }
+
     return ValidationResult{false, "Validation not implemented for level " + std::to_string(activeLevelId_)};
 }
 
@@ -464,6 +570,64 @@ ValidationResult Validator::validateSubmission(const Graph& graph,
         return ValidationResult{false, "Invalid minimum spanning tree selection"};
     }
 
+    // -------------------------------------------------------------------------
+    // Level 3.2: Power the District (Prim MST)
+    // -------------------------------------------------------------------------
+    if (activeLevelId_ == Level3_2::LEVEL_ID) {
+        if (Level3_2::verifyPlayerSelection(graph, sequence)) {
+            return ValidationResult{true, "Valid Prim minimum spanning tree selection"};
+        }
+        return ValidationResult{false, "Invalid Prim minimum spanning tree selection"};
+    }
+
+    // -------------------------------------------------------------------------
+    // Level 4.1: Schedule the Heist (Kahn Topological Sort)
+    // -------------------------------------------------------------------------
+    if (activeLevelId_ == Level4_1::LEVEL_ID) {
+        if (Level4_1::isValidTopologicalOrder(graph, sequence)) {
+            return ValidationResult{true, "Valid topological ordering"};
+        }
+        return ValidationResult{false, "Invalid topological ordering or cycle present"};
+    }
+
+    // -------------------------------------------------------------------------
+    // Level 4.2: Crew Assignment (Bipartite 2-Colouring)
+    // -------------------------------------------------------------------------
+    if (activeLevelId_ == Level4_2::LEVEL_ID) {
+        if (Level4_2::verifyCrewSplit(graph, sequence)) {
+            return ValidationResult{true, "Valid bipartite crew split"};
+        }
+        return ValidationResult{false, "Invalid crew split or graph is not bipartite"};
+    }
+
+    // -------------------------------------------------------------------------
+    // Level 5.1: Find the Weak Point (Bridges + Articulation Points)
+    // Sequence encoding: [bridgeCount, b_0..b_{k-1}, ap_0..ap_{m-1}]
+    // -------------------------------------------------------------------------
+    if (activeLevelId_ == Level5_1::LEVEL_ID) {
+        if (sequence.empty() || sequence[0] < 0 ||
+            1 + static_cast<std::size_t>(sequence[0]) > sequence.size()) {
+            return ValidationResult{false, "Invalid weak-point submission format"};
+        }
+        const int bCount = sequence[0];
+        std::vector<int> bridges(sequence.begin() + 1, sequence.begin() + 1 + bCount);
+        std::vector<int> aps(sequence.begin() + 1 + bCount, sequence.end());
+        return validateWeakPoints(graph, bridges, aps);
+    }
+
+    // -------------------------------------------------------------------------
+    // Level 5.2: Escape Capacity (Edmonds-Karp Max Flow)
+    // Sequence encoding: [maxFlowValue, optional cutEdgeIds...]
+    // -------------------------------------------------------------------------
+    if (activeLevelId_ == Level5_2::LEVEL_ID) {
+        if (sequence.empty()) {
+            return ValidationResult{false, "Empty max-flow submission"};
+        }
+        const double flowVal = static_cast<double>(sequence[0]);
+        std::vector<int> cutIds(sequence.begin() + 1, sequence.end());
+        return validateMaxFlow(graph, flowVal, cutIds);
+    }
+
     return ValidationResult{false, "Validation not implemented for level " + std::to_string(activeLevelId_)};
 }
 
@@ -479,6 +643,26 @@ ValidationResult Validator::validateCycleAnswer(const Graph& graph, bool answer)
         return ValidationResult{true, "Correct cycle detection answer"};
     }
     return ValidationResult{false, "Incorrect cycle detection answer"};
+}
+
+ValidationResult Validator::validateWeakPoints(const Graph& graph,
+                                               const std::vector<int>& bridgeEdgeIds,
+                                               const std::vector<int>& articulationVertexIds) const {
+    if (Level5_1::verifyWeakPoints(graph, bridgeEdgeIds, articulationVertexIds)) {
+        return ValidationResult{true, "Exact bridge and articulation point sets verified"};
+    }
+    return ValidationResult{false, "Bridge or articulation point set mismatch"};
+}
+
+ValidationResult Validator::validateMaxFlow(const Graph& graph,
+                                            double playerMaxFlow,
+                                            const std::vector<int>& playerCutEdgeIds) const {
+    const int src = (sourceVertexId_ >= 0) ? sourceVertexId_ : Level5_2::DEFAULT_SOURCE_VERTEX;
+    const int dst = (targetVertexId_ >= 0) ? targetVertexId_ : Level5_2::DEFAULT_TARGET_VERTEX;
+    if (Level5_2::verifyEscapeCapacity(graph, src, dst, playerMaxFlow, playerCutEdgeIds)) {
+        return ValidationResult{true, "Valid maximum flow and min-cut verified"};
+    }
+    return ValidationResult{false, "Max-flow or min-cut verification failed"};
 }
 
 } // namespace EscapeNetwork

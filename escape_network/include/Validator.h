@@ -16,11 +16,7 @@ struct ValidationResult {
 };
 
 // Structurally separate from Graph/algorithm implementations and any GUI code.
-<<<<<<< HEAD
-// Independent §7.1 validation checks (MST, Topo, Bipartite, Path, Traversal).
-=======
-// Independently re-derives ground truth via Level1_1..Level3_1 verifiers.
->>>>>>> 21a5ef9fa4d366c54adf5370ef12aa2ba401e4f4
+// Independently re-derives ground truth via Level1_1..Level5_2 verifiers.
 class Validator {
 public:
     static const int MODE_BFS = 0;
@@ -28,7 +24,7 @@ public:
 
     Validator() = default;
 
-    // Configure which mission (11, 12, 21, 22, 31) and endpoints are active.
+    // Configure which mission (11..52) and endpoints are active.
     // Passing -1 for sourceVertexId / targetVertexId uses the level's defaults
     // (for Level 1.1, sourceVertexId == -1 validates the GraphSummary tuple).
     void configure(int levelId,
@@ -40,7 +36,6 @@ public:
     ValidationResult validateSubmission(const Graph& graph,
                                         const std::vector<int>& sequence) const;
 
-<<<<<<< HEAD
     // §7.1 Independent Correctness Validators (no std::vector, no enum, no globals)
     ValidationResult validateTraversal(const Graph& graph,
                                        const int* order,
@@ -66,11 +61,20 @@ public:
     ValidationResult validateBipartite(const Graph& graph,
                                        const int* colors,
                                        int count) const;
-=======
+
     // Level 1.2 auxiliary checks (delegate to Level1_2 verifiers).
     ValidationResult validateComponentCount(const Graph& graph, int answer) const;
     ValidationResult validateCycleAnswer(const Graph& graph, bool answer) const;
->>>>>>> 21a5ef9fa4d366c54adf5370ef12aa2ba401e4f4
+
+    // Level 5.1 auxiliary check (delegates to Level5_1::verifyWeakPoints).
+    ValidationResult validateWeakPoints(const Graph& graph,
+                                        const std::vector<int>& bridgeEdgeIds,
+                                        const std::vector<int>& articulationVertexIds) const;
+
+    // Level 5.2 auxiliary check (delegates to Level5_2::verifyEscapeCapacity).
+    ValidationResult validateMaxFlow(const Graph& graph,
+                                     double playerMaxFlow,
+                                     const std::vector<int>& playerCutEdgeIds = {}) const;
 
     void reset();
 

@@ -8,6 +8,8 @@
 #include "Level3_2.h"
 #include "Level4_1.h"
 #include "Level4_2.h"
+#include "Level5_1.h"
+#include "Level5_2.h"
 #include "LevelManager.h"
 #include "Renderer.h"
 #include "ScoreManager.h"
@@ -338,53 +340,112 @@ void buildMissionSimulation(int levelId,
     }
     else if (levelId == 42) {
         sim.algorithmName = "Bipartite BFS Two-Colouring";
-        CrewAssignmentReport rep = Level4_2::computeCrewAssignment(graph);
+        CrewAssignmentReport rep = Level4_2::checkCrewAssignment(graph);
+        int colCount = static_cast<int>(rep.color.size());
 
-        for (int i = 0; i < rep.vertexCount && i < vn && sim.stepCount < MissionSimulation::MAX_STEPS; ++i) {
+        for (int i = 0; i < colCount && i < vn && sim.stepCount < MissionSimulation::MAX_STEPS; ++i) {
             SimStep& st = sim.steps[sim.stepCount++];
             for (int k = 0; k <= i; ++k) {
-                if (rep.colors[k] == 0) st.vStates[k] = VS_FRONTIER;      // Team A (Blue)
-                else if (rep.colors[k] == 1) st.vStates[k] = VS_ACCEPTED; // Team B (Green)
+                if (rep.color[k] == 0) st.vStates[k] = VS_FRONTIER;      // Team A (Blue)
+                else if (rep.color[k] == 1) st.vStates[k] = VS_ACCEPTED; // Team B (Green)
             }
             st.vStates[i] = VS_CURRENT;
             st.currentVertex = i;
             st.label = "Assign vertex " + std::to_string(i) + " -> " +
-                       (rep.colors[i] == 0 ? "Team A (Blue)" : "Team B (Green)");
+                       (rep.color[i] == 0 ? "Team A (Blue)" : "Team B (Green)");
             st.detail = "Bipartite: " + std::string(rep.isBipartite ? "YES" : "CONFLICT");
         }
         if (sim.stepCount < MissionSimulation::MAX_STEPS) {
             SimStep& fin = sim.steps[sim.stepCount++];
-            for (int k = 0; k < rep.vertexCount && k < vn; ++k) {
-                fin.vStates[k] = (rep.colors[k] == 0) ? VS_FRONTIER : VS_ACCEPTED;
-            }
-            if (!rep.isBipartite && rep.conflictU >= 0 && rep.conflictU < vn && rep.conflictV >= 0 && rep.conflictV < vn) {
-                fin.vStates[rep.conflictU] = VS_REJECTED;
-                fin.vStates[rep.conflictV] = VS_REJECTED;
-                int eid = findEdgeBetween(graph, rep.conflictU, rep.conflictV);
-                if (eid >= 0 && eid < en) fin.eStates[eid] = VS_REJECTED;
+            for (int k = 0; k < colCount && k < vn; ++k) {
+                fin.vStates[k] = (rep.color[k] == 0) ? VS_FRONTIER : VS_ACCEPTED;
             }
             fin.label = rep.isBipartite ? "Valid 2-colouring found" : "Odd-cycle conflict detected";
             fin.detail = rep.isBipartite ? "No monochromatic edges" : "Same-colour edge found";
         }
 
-        ValidationResult vr = validator.validateBipartite(graph, rep.colors, rep.vertexCount);
+        const int* colPtr = rep.color.empty() ? nullptr : &rep.color[0];
+        ValidationResult vr = validator.validateBipartite(graph, colPtr, colCount);
         sim.validOutcome = rep.isBipartite && vr.valid;
         sim.earnedStars = scoreManager.calculateNonRouteStars(sim.validOutcome, 2);
         sim.referenceSummary = rep.isBipartite
             ? "Bipartite: 2-colourable into Team A & Team B"
-            : ("Not bipartite: conflict (" + std::to_string(rep.conflictU) + ", " + std::to_string(rep.conflictV) + ")");
+            : "Not bipartite: odd-cycle conflict detected";
         sim.explanation = vr.message;
     }
-    else {
-        sim.algorithmName = (levelId == 51) ? "Bridges & Articulation Points" : "Edmonds-Karp Max Flow";
-        SimStep& st = sim.steps[sim.stepCount++];
-        for (int i = 0; i < vn; ++i) st.vStates[i] = VS_VISITED;
-        st.label = "Act 5 graph loaded (scheduled for Day 7-8)";
-        st.detail = "V=" + std::to_string(n) + ", E=" + std::to_string(m);
-        sim.validOutcome = true;
-        sim.earnedStars = 1;
-        sim.referenceSummary = "Preview complete (Act 5 algorithms implemented in Day 7-8)";
-        sim.explanation = "Graph loaded and rendered cleanly via LevelManager & Renderer.";
+    else if (levelId == 51) {
+        sim.algorithmName = "Bridges & Articulation Points";
+        WeakPointReport rep = Level5_1::analyzeWeakPoints(graph);
+
+        std::vector<int> bIds;
+        for (std::size_t i = 0; i < rep.bridges.size() && sim.stepCount < MissionSimulation::MAX_STEPS; ++i) {
+            bIds.push_back(rep.bridges[i].id);
+            SimStep& st = sim.steps[sim.stepCount++];
+            for (std::size_t k = 0; k <= i; ++k) {
+                const Edge& be = rep.bridges[k];
+                if (be.id >= 0 && be.id < en) st.eStates[be.id] = (k == i) ? VS_CURRENT : VS_REJECTED;
+            }
+            st.label = "Critical bridge edge (" + std::to_string(rep.bridges[i].from) + ", " +
+                       std::to_string(rep.bridges[i].to) + ")";
+            st.detail = "Bridges found: " + std::to_string(i + 1) + "/" + std::to_string(rep.bridges.size());
+        }
+
+        std::vector<int> apIds;
+        for (std::size_t i = 0; i < rep.articulationPoints.size() && sim.stepCount < MissionSimulation::MAX_STEPS; ++i) {
+            int ap = rep.articulationPoints[i];
+            apIds.push_back(ap);
+            SimStep& st = sim.steps[sim.stepCount++];
+            for (const Edge& be : rep.bridges) {
+                if (be.id >= 0 && be.id < en) st.eStates[be.id] = VS_ACCEPTED;
+            }
+            for (std::size_t k = 0; k <= i; ++k) {
+                int v = rep.articulationPoints[k];
+                if (v >= 0 && v < vn) st.vStates[v] = (k == i) ? VS_CURRENT : VS_ACCEPTED;
+            }
+            st.currentVertex = ap;
+            st.label = "Articulation point: vertex " + std::to_string(ap);
+            st.detail = "Cut vertices: " + std::to_string(i + 1) + "/" + std::to_string(rep.articulationPoints.size());
+        }
+
+        ValidationResult vr = validator.validateWeakPoints(graph, bIds, apIds);
+        sim.validOutcome = vr.valid;
+        sim.earnedStars = scoreManager.calculateNonRouteStars(vr.valid, 2);
+        sim.referenceSummary = "Bridges: " + std::to_string(bIds.size()) +
+                               " | Articulation Points: " +
+                               (apIds.empty() ? "None" : joinInts(&apIds[0], static_cast<int>(apIds.size()), ", "));
+        sim.explanation = vr.message;
+    }
+    else if (levelId == 52) {
+        sim.algorithmName = "Edmonds-Karp Max Flow";
+        EscapeCapacityReport rep = Level5_2::computeEscapeCapacity(
+            graph, Level5_2::DEFAULT_SOURCE_VERTEX, Level5_2::DEFAULT_TARGET_VERTEX);
+
+        std::vector<int> cutIds;
+        for (std::size_t i = 0; i < rep.minCutEdges.size() && sim.stepCount < MissionSimulation::MAX_STEPS; ++i) {
+            cutIds.push_back(rep.minCutEdges[i].id);
+            SimStep& st = sim.steps[sim.stepCount++];
+            for (int v = 0; v < vn; ++v) st.vStates[v] = VS_VISITED;
+            st.vStates[Level5_2::DEFAULT_SOURCE_VERTEX] = VS_ACCEPTED;
+            st.vStates[Level5_2::DEFAULT_TARGET_VERTEX] = VS_ACCEPTED;
+            for (std::size_t k = 0; k <= i; ++k) {
+                int eid = rep.minCutEdges[k].id;
+                if (eid >= 0 && eid < en) {
+                    st.eStates[eid] = (k == i) ? VS_CURRENT : VS_REJECTED;
+                    st.eFlow[eid] = rep.minCutEdges[k].capacity;
+                }
+            }
+            st.label = "Min-cut saturated edge (" + std::to_string(rep.minCutEdges[i].from) + " -> " +
+                       std::to_string(rep.minCutEdges[i].to) + ") cap=" +
+                       std::to_string(static_cast<int>(std::round(rep.minCutEdges[i].capacity)));
+            st.detail = "Max Flow = " + std::to_string(static_cast<int>(std::round(rep.maxFlowValue)));
+        }
+
+        ValidationResult vr = validator.validateMaxFlow(graph, rep.maxFlowValue, cutIds);
+        sim.validOutcome = vr.valid;
+        sim.earnedStars = scoreManager.calculateNonRouteStars(vr.valid, 2);
+        sim.referenceSummary = "Max Flow = " + std::to_string(static_cast<int>(std::round(rep.maxFlowValue))) +
+                               " (Min-Cut edges: " + std::to_string(cutIds.size()) + ")";
+        sim.explanation = vr.message;
     }
 }
 

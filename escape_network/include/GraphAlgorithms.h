@@ -117,18 +117,6 @@ struct TopoSortResult {
 TopoSortResult kahnTopoSort(const Graph& graph);
 
 // -----------------------------------------------------------------------------
-<<<<<<< HEAD
-// Bipartite Check (BFS Two-Colouring, O(V + E)).
-// Writes 0 or 1 per vertex into `outColors[0..V-1]` (-1 if unreached/error).
-// If an odd cycle (same-colour edge) exists, sets `outConflictU`/`outConflictV`
-// to the conflicting edge endpoints and returns false.
-// -----------------------------------------------------------------------------
-bool bipartiteCheck(const Graph& graph,
-                    int* outColors,
-                    int maxVertices,
-                    int& outConflictU,
-                    int& outConflictV);
-=======
 // Bipartite Check via BFS 2-Coloring (O(V + E)).
 //
 // DISCONNECTED-GRAPH BEHAVIOR:
@@ -159,6 +147,18 @@ struct BridgeArticulationResult {
 };
 
 BridgeArticulationResult findBridgesAndArticulationPoints(const Graph& graph);
->>>>>>> 21a5ef9fa4d366c54adf5370ef12aa2ba401e4f4
+
+// -----------------------------------------------------------------------------
+// Edmonds-Karp Maximum Flow (O(V * E^2), BFS augmenting paths on residual graph).
+// Computes maxFlowValue from sourceVertexId to sinkVertexId and extracts the
+// corresponding min-cut edges (original directed edges crossing reachable ->
+// unreachable in the final residual graph).
+// -----------------------------------------------------------------------------
+struct MaxFlowResult {
+    double maxFlowValue = 0.0;
+    std::vector<Edge> minCutEdges;
+};
+
+MaxFlowResult edmondsKarp(const Graph& graph, int sourceVertexId, int sinkVertexId);
 
 } // namespace EscapeNetwork

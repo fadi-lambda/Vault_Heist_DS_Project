@@ -454,45 +454,6 @@ TopoSortResult kahnTopoSort(const Graph& graph) {
     return result;
 }
 
-<<<<<<< HEAD
-bool bipartiteCheck(const Graph& graph,
-                    int* outColors,
-                    int maxVertices,
-                    int& outConflictU,
-                    int& outConflictV) {
-    outConflictU = -1;
-    outConflictV = -1;
-    const int n = graph.getVertexCount();
-    if (n == 0) return true;
-    if (!outColors || maxVertices < n) return false;
-
-    for (int i = 0; i < n; ++i) {
-        outColors[i] = -1;
-    }
-
-    int* queue = new int[n];
-    for (int start = 0; start < n; ++start) {
-        if (outColors[start] != -1) continue;
-
-        int front = 0, back = 0;
-        outColors[start] = 0;
-        queue[back++] = start;
-
-        while (front < back) {
-            int u = queue[front++];
-            const auto& nbrs = graph.getNeighbors(u);
-            for (std::size_t i = 0; i < nbrs.size(); ++i) {
-                int v = nbrs[i].to;
-                if (v < 0 || v >= n) continue;
-                if (outColors[v] == -1) {
-                    outColors[v] = 1 - outColors[u];
-                    queue[back++] = v;
-                } else if (outColors[v] == outColors[u]) {
-                    outConflictU = u;
-                    outConflictV = v;
-                    delete[] queue;
-                    return false;
-=======
 BipartiteResult checkBipartite(const Graph& graph) {
     BipartiteResult result;
     const int n = graph.getVertexCount();
@@ -532,24 +493,11 @@ BipartiteResult checkBipartite(const Graph& graph) {
                     q.push(v);
                 } else if (result.color[v] == result.color[u]) {
                     result.isBipartite = false;
->>>>>>> 21a5ef9fa4d366c54adf5370ef12aa2ba401e4f4
                 }
             }
         }
     }
 
-<<<<<<< HEAD
-    const int eCount = graph.getEdgeCount();
-    for (int i = 0; i < eCount; ++i) {
-        const Edge* e = graph.getEdge(i);
-        if (!e) continue;
-        if (e->from >= 0 && e->from < n && e->to >= 0 && e->to < n) {
-            if (outColors[e->from] == outColors[e->to]) {
-                outConflictU = e->from;
-                outConflictV = e->to;
-                delete[] queue;
-                return false;
-=======
     return result;
 }
 
@@ -569,8 +517,6 @@ void bridgeArticulationDfs(int u,
     int dfsChildren = 0;
 
     for (const AdjEntry& entry : undirectedAdj[u]) {
-        // Skip only the exact parent edge by edge ID so parallel edges are
-        // treated as back edges rather than ignored.
         if (entry.edgeId == parentEdgeId) {
             continue;
         }
@@ -594,19 +540,20 @@ void bridgeArticulationDfs(int u,
             }
             if (!isRoot && low[v] >= disc[u]) {
                 isArticulation[u] = true;
->>>>>>> 21a5ef9fa4d366c54adf5370ef12aa2ba401e4f4
             }
         }
     }
 
-<<<<<<< HEAD
-    delete[] queue;
-    return true;
-=======
     if (isRoot && dfsChildren >= 2) {
         isArticulation[u] = true;
     }
 }
+
+struct ResidualEdge {
+    int to;
+    int rev;
+    double cap;
+};
 
 } // namespace
 
@@ -620,7 +567,7 @@ BridgeArticulationResult findBridgesAndArticulationPoints(const Graph& graph) {
     std::vector<std::vector<AdjEntry>> undirectedAdj(n);
     for (const Edge& e : graph.getEdges()) {
         if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to) || e.from == e.to) {
-            continue; // ignore invalid endpoints and self-loops
+            continue;
         }
         undirectedAdj[e.from].push_back(AdjEntry{e.to, e.id});
         undirectedAdj[e.to].push_back(AdjEntry{e.from, e.id});
@@ -648,7 +595,103 @@ BridgeArticulationResult findBridgesAndArticulationPoints(const Graph& graph) {
     }
 
     return result;
->>>>>>> 21a5ef9fa4d366c54adf5370ef12aa2ba401e4f4
+}
+
+MaxFlowResult edmondsKarp(const Graph& graph, int sourceVertexId, int sinkVertexId) {
+    MaxFlowResult result;
+    const int n = graph.getVertexCount();
+    if (n == 0 || !graph.hasVertex(sourceVertexId) || !graph.hasVertex(sinkVertexId) ||
+        sourceVertexId == sinkVertexId) {
+        return result;
+    }
+
+    std::vector<std::vector<ResidualEdge>> resAdj(n);
+    for (const Edge& e : graph.getEdges()) {
+        if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to) || e.from == e.to || e.capacity <= 0.0) {
+            continue;
+        }
+        const int fwdIdx = static_cast<int>(resAdj[e.from].size());
+        const int revIdx = static_cast<int>(resAdj[e.to].size());
+        resAdj[e.from].push_back(ResidualEdge{e.to, revIdx, e.capacity});
+        resAdj[e.to].push_back(ResidualEdge{e.from, fwdIdx, e.directed ? 0.0 : e.capacity});
+    }
+
+    const double kEps = 1e-9;
+    std::vector<int> parentV(n, -1);
+    std::vector<int> parentEdgeIdx(n, -1);
+
+    while (true) {
+        std::fill(parentV.begin(), parentV.end(), -1);
+        std::fill(parentEdgeIdx.begin(), parentEdgeIdx.end(), -1);
+
+        std::queue<int> q;
+        parentV[sourceVertexId] = sourceVertexId;
+        q.push(sourceVertexId);
+
+        while (!q.empty() && parentV[sinkVertexId] == -1) {
+            const int u = q.front();
+            q.pop();
+
+            for (int i = 0; i < static_cast<int>(resAdj[u].size()); ++i) {
+                const ResidualEdge& re = resAdj[u][i];
+                if (parentV[re.to] == -1 && re.cap > kEps) {
+                    parentV[re.to] = u;
+                    parentEdgeIdx[re.to] = i;
+                    q.push(re.to);
+                    if (re.to == sinkVertexId) break;
+                }
+            }
+        }
+
+        if (parentV[sinkVertexId] == -1) {
+            break; // No augmenting path remains
+        }
+
+        double bottleneck = std::numeric_limits<double>::infinity();
+        for (int v = sinkVertexId; v != sourceVertexId; v = parentV[v]) {
+            const int u = parentV[v];
+            const ResidualEdge& re = resAdj[u][parentEdgeIdx[v]];
+            if (re.cap < bottleneck) {
+                bottleneck = re.cap;
+            }
+        }
+
+        for (int v = sinkVertexId; v != sourceVertexId; v = parentV[v]) {
+            const int u = parentV[v];
+            ResidualEdge& fwd = resAdj[u][parentEdgeIdx[v]];
+            ResidualEdge& rev = resAdj[v][fwd.rev];
+            fwd.cap -= bottleneck;
+            rev.cap += bottleneck;
+        }
+        result.maxFlowValue += bottleneck;
+    }
+
+    // Min-cut: BFS from source on final residual graph (cap > kEps)
+    std::vector<bool> reachable(n, false);
+    std::queue<int> cutQ;
+    reachable[sourceVertexId] = true;
+    cutQ.push(sourceVertexId);
+    while (!cutQ.empty()) {
+        const int u = cutQ.front();
+        cutQ.pop();
+        for (const ResidualEdge& re : resAdj[u]) {
+            if (!reachable[re.to] && re.cap > kEps) {
+                reachable[re.to] = true;
+                cutQ.push(re.to);
+            }
+        }
+    }
+
+    for (const Edge& e : graph.getEdges()) {
+        if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to) || e.capacity <= 0.0) {
+            continue;
+        }
+        if (reachable[e.from] && !reachable[e.to]) {
+            result.minCutEdges.push_back(e);
+        }
+    }
+
+    return result;
 }
 
 } // namespace EscapeNetwork

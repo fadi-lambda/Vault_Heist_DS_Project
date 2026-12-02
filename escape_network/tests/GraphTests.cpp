@@ -6,6 +6,8 @@
 #include "Level3_2.h"
 #include "Level4_1.h"
 #include "Level4_2.h"
+#include "Level5_1.h"
+#include "Level5_2.h"
 #include "LevelManager.h"
 #include "ScoreManager.h"
 #include "Validator.h"
@@ -271,14 +273,13 @@ TEST(EscapeNetworkBipartiteTest, Level4_2EvenCycleIsBipartite) {
     std::string err;
     ASSERT_TRUE(Level4_2::loadPredefinedGraph(g, meta, err)) << err;
 
-    CrewAssignmentReport rep = Level4_2::computeCrewAssignment(g);
+    CrewAssignmentReport rep = Level4_2::checkCrewAssignment(g);
     EXPECT_TRUE(rep.isBipartite);
-    EXPECT_EQ(rep.conflictU, -1);
-    EXPECT_EQ(rep.conflictV, -1);
-    EXPECT_TRUE(Level4_2::verifyPlayerColoring(g, rep.colors, rep.vertexCount));
+    ASSERT_EQ(static_cast<int>(rep.color.size()), g.getVertexCount());
+    EXPECT_TRUE(Level4_2::verifyCrewSplit(g, rep.color));
 
     Validator validator;
-    EXPECT_TRUE(validator.validateBipartite(g, rep.colors, rep.vertexCount).valid);
+    EXPECT_TRUE(validator.validateBipartite(g, &rep.color[0], static_cast<int>(rep.color.size())).valid);
 }
 
 TEST(EscapeNetworkBipartiteTest, OddCycleDetectsConflict) {
@@ -288,15 +289,13 @@ TEST(EscapeNetworkBipartiteTest, OddCycleDetectsConflict) {
     g.addEdge(1, 2, 1.0, 0.0, false);
     g.addEdge(2, 0, 1.0, 0.0, false);
 
-    CrewAssignmentReport rep = Level4_2::computeCrewAssignment(g);
+    CrewAssignmentReport rep = Level4_2::checkCrewAssignment(g);
     EXPECT_FALSE(rep.isBipartite);
-    EXPECT_GE(rep.conflictU, 0);
-    EXPECT_GE(rep.conflictV, 0);
 
-    int badColors[3] = { 0, 1, 0 };
-    EXPECT_FALSE(Level4_2::verifyPlayerColoring(g, badColors, 3));
+    std::vector<int> badColors = { 0, 1, 0 };
+    EXPECT_FALSE(Level4_2::verifyCrewSplit(g, badColors));
     Validator validator;
-    EXPECT_FALSE(validator.validateBipartite(g, badColors, 3).valid);
+    EXPECT_FALSE(validator.validateBipartite(g, &badColors[0], 3).valid);
 }
 
 TEST(EscapeNetworkValidatorTest, ValidatesPrimMSTAndRejectsCyclesOrWrongWeight) {
@@ -337,4 +336,138 @@ TEST(EscapeNetworkValidatorTest, ValidatesTopologicalOrderAndRejectsBackwardsEdg
     int n = static_cast<int>(rep.order.size());
     for (int i = 0; i < n; ++i) rev[i] = rep.order[n - 1 - i];
     EXPECT_FALSE(validator.validateTopologicalOrder(g, rev, n).valid);
+}
+
+// =============================================================================
+// Edmonds-Karp Max Flow (Act 5.2) & Max-Flow == Min-Cut Equality
+// =============================================================================
+
+TEST(EscapeNetworkMaxFlowTest, Level5_2MultipleAugmentingPathsAndMinCutEquality) {
+    Graph g;
+    LevelMetadata meta;
+    std::string err;
+    ASSERT_TRUE(Level5_2::loadPredefinedGraph(g, meta, err)) << err;
+
+    EscapeCapacityReport rep = Level5_2::computeEscapeCapacity(
+        g, Level5_2::DEFAULT_SOURCE_VERTEX, Level5_2::DEFAULT_TARGET_VERTEX);
+    EXPECT_DOUBLE_EQ(rep.maxFlowValue, 19.0);
+    ASSERT_FALSE(rep.minCutEdges.empty());
+
+    double minCutSum = 0.0;
+    std::vector<int> cutIds;
+    for (const Edge& e : rep.minCutEdges) {
+        minCutSum += e.capacity;
+        cutIds.push_back(e.id);
+    }
+    EXPECT_DOUBLE_EQ(rep.maxFlowValue, minCutSum) << "Max-flow must equal summed min-cut capacity!";
+    EXPECT_TRUE(Level5_2::verifyEscapeCapacity(
+        g, Level5_2::DEFAULT_SOURCE_VERTEX, Level5_2::DEFAULT_TARGET_VERTEX, rep.maxFlowValue, cutIds));
+    EXPECT_FALSE(Level5_2::verifyEscapeCapacity(
+        g, Level5_2::DEFAULT_SOURCE_VERTEX, Level5_2::DEFAULT_TARGET_VERTEX, rep.maxFlowValue - 1.0, cutIds));
+}
+
+TEST(EscapeNetworkMaxFlowTest, DiamondWithCrossEdgeUsesBackwardResidualAndMatchesMinCut) {
+    // Classic 4-node network where greedy 0->1->2->3 (1) would block without backward residual edge
+    Graph g;
+    for (int i = 0; i < 4; ++i) g.addVertex("N" + std::to_string(i), 0.f, 0.f);
+    g.addEdge(0, 1, 1.0, 10.0, true);
+    g.addEdge(0, 2, 1.0, 10.0, true);
+    g.addEdge(1, 2, 1.0, 1.0, true);
+    g.addEdge(1, 3, 1.0, 10.0, true);
+    g.addEdge(2, 3, 1.0, 10.0, true);
+
+    MaxFlowResult res = edmondsKarp(g, 0, 3);
+    EXPECT_DOUBLE_EQ(res.maxFlowValue, 20.0);
+
+    double minCutSum = 0.0;
+    for (const Edge& e : res.minCutEdges) {
+        minCutSum += e.capacity;
+    }
+    EXPECT_DOUBLE_EQ(res.maxFlowValue, minCutSum) << "Max-flow must equal summed min-cut capacity!";
+}
+
+// =============================================================================
+// Validator Wiring for Adnan's 5 Missions (3.2, 4.1, 4.2, 5.1, 5.2)
+// =============================================================================
+
+TEST(EscapeNetworkValidatorTest, ValidatesAllFiveAdnanMissions) {
+    Validator validator;
+    LevelMetadata meta;
+    std::string err;
+
+    // 3.2: Prim MST
+    {
+        Graph g;
+        ASSERT_TRUE(Level3_2::loadPredefinedGraph(g, meta, err)) << err;
+        PowerGridReport rep = Level3_2::computePowerGrid(g, 0);
+        validator.configure(Level3_2::LEVEL_ID, 0);
+        std::vector<int> eIds;
+        for (const Edge& e : rep.mstEdges) {
+            EXPECT_TRUE(validator.validateStep(g, e.id).valid);
+            eIds.push_back(e.id);
+        }
+        EXPECT_TRUE(validator.validateSubmission(g, eIds).valid);
+    }
+
+    // 4.1: Kahn Topological Sort
+    {
+        Graph g;
+        ASSERT_TRUE(Level4_1::loadPredefinedGraph(g, meta, err)) << err;
+        HeistScheduleReport rep = Level4_1::computeSchedule(g);
+        validator.configure(Level4_1::LEVEL_ID);
+        for (int v : rep.order) {
+            EXPECT_TRUE(validator.validateStep(g, v).valid);
+        }
+        EXPECT_TRUE(validator.validateSubmission(g, rep.order).valid);
+    }
+
+    // 4.2: Bipartite Crew Assignment
+    {
+        Graph g;
+        ASSERT_TRUE(Level4_2::loadPredefinedGraph(g, meta, err)) << err;
+        CrewAssignmentReport rep = Level4_2::checkCrewAssignment(g);
+        validator.configure(Level4_2::LEVEL_ID);
+        EXPECT_TRUE(validator.validateStep(g, 0).valid);
+        EXPECT_TRUE(validator.validateSubmission(g, rep.color).valid);
+    }
+
+    // 5.1: Bridges & Articulation Points
+    {
+        Graph g;
+        ASSERT_TRUE(Level5_1::loadPredefinedGraph(g, meta, err)) << err;
+        WeakPointReport rep = Level5_1::analyzeWeakPoints(g);
+        validator.configure(Level5_1::LEVEL_ID);
+        std::vector<int> bIds, apIds;
+        for (const Edge& e : rep.bridges) {
+            bIds.push_back(e.id);
+            EXPECT_TRUE(validator.validateStep(g, e.id).valid);
+        }
+        for (int ap : rep.articulationPoints) {
+            apIds.push_back(ap);
+            EXPECT_TRUE(validator.validateStep(g, ap).valid);
+        }
+        EXPECT_TRUE(validator.validateWeakPoints(g, bIds, apIds).valid);
+
+        std::vector<int> packed;
+        packed.push_back(static_cast<int>(bIds.size()));
+        packed.insert(packed.end(), bIds.begin(), bIds.end());
+        packed.insert(packed.end(), apIds.begin(), apIds.end());
+        EXPECT_TRUE(validator.validateSubmission(g, packed).valid);
+    }
+
+    // 5.2: Edmonds-Karp Max Flow
+    {
+        Graph g;
+        ASSERT_TRUE(Level5_2::loadPredefinedGraph(g, meta, err)) << err;
+        EscapeCapacityReport rep = Level5_2::computeEscapeCapacity(g, 0, 5);
+        validator.configure(Level5_2::LEVEL_ID, 0, 5);
+        std::vector<int> cutIds;
+        for (const Edge& e : rep.minCutEdges) cutIds.push_back(e.id);
+        EXPECT_TRUE(validator.validateMaxFlow(g, rep.maxFlowValue, cutIds).valid);
+
+        std::vector<int> sub;
+        sub.push_back(static_cast<int>(rep.maxFlowValue));
+        sub.insert(sub.end(), cutIds.begin(), cutIds.end());
+        EXPECT_TRUE(validator.validateSubmission(g, sub).valid);
+    }
 }
