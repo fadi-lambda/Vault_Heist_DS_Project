@@ -213,7 +213,14 @@ int main() {
         bgm.play();
     }
 
+    // Screen state constants (no enums per course rules)
+    static const int LAUNCHER_SCREEN_SPLASH = 0;
+    static const int LAUNCHER_SCREEN_CARDS  = 1;
+
     // Session state (no globals)
+    int currentScreen = LAUNCHER_SCREEN_SPLASH;
+    float splashTimer = 0.0f;
+
     bool d2Unlocked = false;
     bool demoPromptOpen = false;
     char demoPasswordBuf[33];
@@ -228,9 +235,9 @@ int main() {
 
     int hoveredTarget = -1; // 0 = card1, 1 = card2, 2 = settings btn
     VaultLauncher::ChildProcess activeChild;
-    bool bgmPausedForChild = false;
 
     sf::Clock animClock;
+    sf::Clock frameClock;
 
     // Layout geometry (logical 1600 x 900)
     const float cardW = 540.f;
@@ -261,17 +268,50 @@ int main() {
     const float modalX = (static_cast<float>(W) - modalW) * 0.5f;
     const float modalY = (static_cast<float>(H) - modalH) * 0.5f;
 
+    // Cosmetic "same-screen" launch illusion (NOT real window-sharing or a true binary merge):
+    // Hides (without destroying) the launcher's SFML window, spawns the chosen deliverable
+    // as a separate child process via CreateProcessW, snaps the child window onto the
+    // launcher's exact screen position/size, blocks until the child process exits, and then
+    // restores the launcher window back on the two-card screen.
     auto launchDeliverable = [&](const char* exeName, const char* label) {
+        const VaultLauncher::WindowPlacement placement =
+            VaultLauncher::captureWindowPlacement(window.getNativeHandle());
+
+        bool pausedBgm = false;
+        if (bgmLoaded && bgm.getStatus() == sf::SoundSource::Status::Playing) {
+            bgm.pause();
+            pausedBgm = true;
+        }
+
+        playSfx(launchSnd);
+        window.setVisible(false);
+
         std::string err;
-        if (VaultLauncher::launchSiblingExe(paths, exeName, activeChild, err)) {
-            playSfx(launchSnd);
-            statusMsg = std::string("Launched ") + label + " (" + exeName + ")";
-            statusColor = Ui::green();
-            if (bgmLoaded && bgm.getStatus() == sf::SoundSource::Status::Playing) {
-                bgm.pause();
-                bgmPausedForChild = true;
+        if (VaultLauncher::launchSiblingExe(paths, exeName, placement, activeChild, err)) {
+            VaultLauncher::waitAndPositionChildWindow(activeChild, placement);
+
+            // Restore launcher window back on the two-card screen
+            window.setVisible(true);
+            VaultLauncher::restoreWindowForeground(window.getNativeHandle(), placement.maximized);
+            window.requestFocus();
+
+            // Drain any stale events queued while hidden and reset frame delta
+            while (window.pollEvent()) {}
+            frameClock.restart();
+            draggingSlider = false;
+            hoveredTarget = -1;
+
+            if (pausedBgm && bgmLoaded) {
+                bgm.play();
             }
+            statusMsg = std::string("Returned from ") + label + ".";
+            statusColor = Ui::green();
         } else {
+            window.setVisible(true);
+            VaultLauncher::restoreWindowForeground(window.getNativeHandle(), placement.maximized);
+            if (pausedBgm && bgmLoaded) {
+                bgm.play();
+            }
             playSfx(errorSnd);
             statusMsg = err;
             statusColor = Ui::red();
@@ -309,17 +349,23 @@ int main() {
     };
 
     while (window.isOpen()) {
-        // Resume launcher BGM once launched child process exits
-        if (bgmPausedForChild && !VaultLauncher::isChildRunning(activeChild)) {
-            bgmPausedForChild = false;
-            if (bgmLoaded) {
-                bgm.play();
+        float dt = frameClock.restart().asSeconds();
+        if (dt > 0.1f) dt = 0.1f;
+
+        if (currentScreen == LAUNCHER_SCREEN_SPLASH) {
+            splashTimer += dt;
+            if (splashTimer >= 3.5f) {
+                currentScreen = LAUNCHER_SCREEN_CARDS;
             }
         }
 
         while (const auto ev = window.pollEvent()) {
             if (ev->is<sf::Event::Closed>()) {
                 window.close();
+            } else if (currentScreen == LAUNCHER_SCREEN_SPLASH) {
+                if (ev->is<sf::Event::KeyPressed>() || ev->is<sf::Event::MouseButtonPressed>()) {
+                    currentScreen = LAUNCHER_SCREEN_CARDS;
+                }
             } else if (const auto* te = ev->getIf<sf::Event::TextEntered>()) {
                 if (demoPromptOpen) {
                     std::uint32_t uc = te->unicode;
@@ -419,6 +465,62 @@ int main() {
                     }
                 }
             }
+        }
+
+        // --- RENDER SPLASH SCREEN (shown once at startup; exact visual pattern from D1 SCREEN_SPLASH) ---
+        if (currentScreen == LAUNCHER_SCREEN_SPLASH) {
+            window.clear(Ui::bgNavy());
+            if (vaultBgSprite.has_value()) {
+                window.draw(*vaultBgSprite);
+            }
+
+            const sf::Color splashBright(0, 255, 65);
+            const float cx = static_cast<float>(W) * 0.5f;
+
+            const float w1 = measureTextW(menuFont, "VAULT ", 56, true);
+            const float w2 = measureTextW(menuFont, "HEIST", 56, true);
+            const float startX = cx - (w1 + w2) * 0.5f;
+
+            drawTextLeft(window, menuFont, "VAULT ", 56, splashBright, startX, 326.f, true);
+            drawTextLeft(window, menuFont, "HEIST", 56, sf::Color::White, startX + w1, 326.f, true);
+
+            drawTextCenter(window, menuFont, "THE LIVING VAULT", 18,
+                           sf::Color(255, 210, 40), cx, 396.f, false);
+
+            const float barW = 400.f;
+            const float barH = 10.f;
+            const float barX = cx - barW * 0.5f;
+            const float barY = 442.f;
+
+            sf::RectangleShape pTrack({barW, barH});
+            pTrack.setPosition({barX, barY});
+            pTrack.setFillColor(sf::Color(12, 26, 15));
+            pTrack.setOutlineColor(sf::Color(0, 255, 65, 100));
+            pTrack.setOutlineThickness(1.f);
+            window.draw(pTrack);
+
+            const float prog = VaultLauncher::minFloat(1.0f, splashTimer / 3.2f);
+            if (prog > 0.0f) {
+                sf::RectangleShape pFill({barW * prog, barH});
+                pFill.setPosition({barX, barY});
+                pFill.setFillColor(splashBright);
+                window.draw(pFill);
+            }
+
+            const char* splashMsgs[4] = {
+                "Cracking security protocols...",
+                "Decrypting vault blueprints...",
+                "Bypassing biometric locks...",
+                "Initializing heist terminal..."
+            };
+            int msgIdx = static_cast<int>(splashTimer / 0.8f) % 4;
+            if (msgIdx < 0) msgIdx = 0;
+
+            drawTextCenter(window, menuFont, splashMsgs[msgIdx], 15, sf::Color::White, cx, 474.f, false);
+            drawTextCenter(window, menuFont, "[Press any key or click to skip]", 14, sf::Color::White, cx, 780.f, false);
+
+            window.display();
+            continue;
         }
 
         // Track mouse position in logical coordinates

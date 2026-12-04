@@ -143,10 +143,55 @@ static inline bool saveVolumeSetting(const std::filesystem::path& settingsFile, 
     return out.good();
 }
 
+struct WindowPlacement {
+    int x;
+    int y;
+    int width;
+    int height;
+    bool valid;
+    bool maximized;
+    WindowPlacement() : x(0), y(0), width(0), height(0), valid(false), maximized(false) {}
+};
+
+static inline WindowPlacement captureWindowPlacement(void* nativeHandle) {
+    WindowPlacement wp;
+#ifdef _WIN32
+    if (nativeHandle != nullptr) {
+        HWND hwnd = static_cast<HWND>(nativeHandle);
+        RECT rc;
+        if (GetWindowRect(hwnd, &rc)) {
+            wp.x = static_cast<int>(rc.left);
+            wp.y = static_cast<int>(rc.top);
+            wp.width = static_cast<int>(rc.right - rc.left);
+            wp.height = static_cast<int>(rc.bottom - rc.top);
+            wp.valid = (wp.width > 0 && wp.height > 0);
+            wp.maximized = (IsZoomed(hwnd) != 0);
+        }
+    }
+#else
+    (void)nativeHandle;
+#endif
+    return wp;
+}
+
+static inline void restoreWindowForeground(void* nativeHandle, bool maximized) {
+#ifdef _WIN32
+    if (nativeHandle != nullptr) {
+        HWND hwnd = static_cast<HWND>(nativeHandle);
+        ShowWindow(hwnd, maximized ? SW_SHOWMAXIMIZED : SW_SHOW);
+        SetForegroundWindow(hwnd);
+    }
+#else
+    (void)nativeHandle;
+    (void)maximized;
+#endif
+}
+
 struct ChildProcess {
 #ifdef _WIN32
     HANDLE handle;
-    ChildProcess() : handle(nullptr) {}
+    DWORD pid;
+    ChildProcess() : handle(nullptr), pid(0) {}
 #else
     int pid;
     ChildProcess() : pid(-1) {}
@@ -159,6 +204,7 @@ static inline void closeChildHandle(ChildProcess& child) {
         CloseHandle(child.handle);
         child.handle = nullptr;
     }
+    child.pid = 0;
 #else
     child.pid = -1;
 #endif
@@ -176,8 +222,31 @@ static inline bool isChildRunning(ChildProcess& child) {
 #endif
 }
 
+#ifdef _WIN32
+struct FindChildWindowCtx {
+    DWORD targetPid;
+    HWND found;
+};
+
+static inline BOOL CALLBACK findChildTopWindowProc(HWND hwnd, LPARAM lParam) {
+    FindChildWindowCtx* ctx = reinterpret_cast<FindChildWindowCtx*>(lParam);
+    if (ctx == nullptr) return FALSE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != ctx->targetPid) return TRUE;
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
+    RECT rc;
+    if (!GetWindowRect(hwnd, &rc)) return TRUE;
+    if ((rc.right - rc.left) < 100 || (rc.bottom - rc.top) < 100) return TRUE;
+    ctx->found = hwnd;
+    return FALSE;
+}
+#endif
+
 static inline bool launchSiblingExe(const LauncherPaths& paths,
                                     const char* exeName,
+                                    const WindowPlacement& placement,
                                     ChildProcess& outChild,
                                     std::string& outError) {
     std::filesystem::path exePath = paths.exeDir / exeName;
@@ -199,6 +268,13 @@ static inline bool launchSiblingExe(const LauncherPaths& paths,
     STARTUPINFOW si;
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
+    if (placement.valid && !placement.maximized) {
+        si.dwFlags |= STARTF_USEPOSITION | STARTF_USESIZE;
+        si.dwX = static_cast<DWORD>(placement.x);
+        si.dwY = static_cast<DWORD>(placement.y);
+        si.dwXSize = static_cast<DWORD>(placement.width);
+        si.dwYSize = static_cast<DWORD>(placement.height);
+    }
 
     PROCESS_INFORMATION pi;
     ZeroMemory(&pi, sizeof(pi));
@@ -235,10 +311,56 @@ static inline bool launchSiblingExe(const LauncherPaths& paths,
     CloseHandle(pi.hThread);
     closeChildHandle(outChild);
     outChild.handle = pi.hProcess;
+    outChild.pid = pi.dwProcessId;
     return true;
 #else
+    (void)placement;
     outError = "Unsupported platform.";
     return false;
+#endif
+}
+
+// Cosmetic "same-screen" launch illusion (NOT true window-sharing or process merging):
+// After CreateProcessW spawns the child deliverable .exe, SFML normally centers its new
+// window on the desktop. We briefly poll for the child's visible top-level HWND and snap
+// it onto the launcher's saved screen rect, then block on the child process handle until
+// the child game exits so the launcher can cleanly reappear in its place.
+static inline void waitAndPositionChildWindow(ChildProcess& child,
+                                              const WindowPlacement& placement) {
+#ifdef _WIN32
+    if (child.handle == nullptr) return;
+
+    if (placement.valid && child.pid != 0) {
+        for (int attempt = 0; attempt < 120; ++attempt) {
+            DWORD waitRes = WaitForSingleObject(child.handle, 25);
+            if (waitRes == WAIT_OBJECT_0) {
+                closeChildHandle(child);
+                return;
+            }
+            FindChildWindowCtx ctx;
+            ctx.targetPid = child.pid;
+            ctx.found = nullptr;
+            EnumWindows(findChildTopWindowProc, reinterpret_cast<LPARAM>(&ctx));
+            if (ctx.found != nullptr) {
+                if (placement.maximized) {
+                    ShowWindow(ctx.found, SW_MAXIMIZE);
+                } else {
+                    SetWindowPos(ctx.found, HWND_TOP,
+                                 placement.x, placement.y,
+                                 placement.width, placement.height,
+                                 SWP_SHOWWINDOW);
+                }
+                SetForegroundWindow(ctx.found);
+                break;
+            }
+        }
+    }
+
+    WaitForSingleObject(child.handle, INFINITE);
+    closeChildHandle(child);
+#else
+    (void)child;
+    (void)placement;
 #endif
 }
 
