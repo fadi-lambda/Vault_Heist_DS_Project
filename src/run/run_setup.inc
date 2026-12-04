@@ -17,6 +17,7 @@
     bool verifyAct3 = false;
     bool verifyAct4 = false;
     bool verifyEndless = false;
+    bool skipSplash = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--verify-screenshots") == 0 && i + 1 < argc) {
             verifyDir = argv[++i];
@@ -32,6 +33,8 @@
             verifyAct4 = true;
         } else if (std::strcmp(argv[i], "--verify-endless") == 0) {
             verifyEndless = true;
+        } else if (std::strcmp(argv[i], "--skip-splash") == 0) {
+            skipSplash = true;
         }
     }
 
@@ -244,7 +247,7 @@
     };
 
     // Game state & shared Phase 7 foundation systems
-    int currentScreen = SCREEN_SPLASH;
+    int currentScreen = skipSplash ? SCREEN_MAIN_MENU : SCREEN_SPLASH;
     int menuSelectedIdx = 0;
     int mainMenuHoveredIdx = -1;
     int campaignHoveredId = -1;

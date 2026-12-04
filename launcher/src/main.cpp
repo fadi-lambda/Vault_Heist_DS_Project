@@ -287,7 +287,7 @@ int main() {
         window.setVisible(false);
 
         std::string err;
-        if (VaultLauncher::launchSiblingExe(paths, exeName, placement, activeChild, err)) {
+        if (VaultLauncher::launchSiblingExe(paths, exeName, placement, activeChild, err, "--skip-splash")) {
             VaultLauncher::waitAndPositionChildWindow(activeChild, placement);
 
             // Restore launcher window back on the two-card screen

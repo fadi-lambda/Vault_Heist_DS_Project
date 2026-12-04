@@ -248,7 +248,8 @@ static inline bool launchSiblingExe(const LauncherPaths& paths,
                                     const char* exeName,
                                     const WindowPlacement& placement,
                                     ChildProcess& outChild,
-                                    std::string& outError) {
+                                    std::string& outError,
+                                    const char* extraArgs = nullptr) {
     std::filesystem::path exePath = paths.exeDir / exeName;
     if (!std::filesystem::exists(exePath)) {
         outError = std::string("Executable not found: ") + exePath.string();
@@ -263,6 +264,12 @@ static inline bool launchSiblingExe(const LauncherPaths& paths,
 #ifdef _WIN32
     std::wstring appW = exePath.wstring();
     std::wstring cmdW = L"\"" + appW + L"\"";
+    if (extraArgs != nullptr && extraArgs[0] != '\0') {
+        cmdW += L" ";
+        for (const char* p = extraArgs; *p != '\0'; ++p) {
+            cmdW += static_cast<wchar_t>(static_cast<unsigned char>(*p));
+        }
+    }
     std::wstring cwdW = workDir.wstring();
 
     STARTUPINFOW si;

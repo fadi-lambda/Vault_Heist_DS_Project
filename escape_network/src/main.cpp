@@ -61,6 +61,28 @@ static inline float clampFloat(float v, float lo, float hi) {
     return v;
 }
 
+// Exact same glyph-advance + kerning width measurement as D1's VaultHeist::Ui::textWidth
+static inline float measureAdvanceWidth(const sf::Font& font, const std::string& s,
+                                        unsigned int size, bool bold) {
+    float curW = 0.f;
+    float maxW = 0.f;
+    char32_t prev = 0;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        char32_t ch = static_cast<char32_t>(static_cast<unsigned char>(s[i]));
+        if (ch == U'\r') continue;
+        if (ch == U'\n') {
+            if (curW > maxW) maxW = curW;
+            curW = 0.f;
+            prev = 0;
+            continue;
+        }
+        if (prev != 0) curW += font.getKerning(prev, ch, size, bold);
+        curW += font.getGlyph(ch, size, bold).advance;
+        prev = ch;
+    }
+    return (curW > maxW) ? curW : maxW;
+}
+
 struct AppPaths {
     std::filesystem::path exeDir;
     std::filesystem::path repoRoot;
@@ -746,6 +768,7 @@ int main(int argc, char** argv) {
     };
 
     int currentScreen = SCREEN_MAIN_MENU;
+    int menuSelectedIdx = 0;
     int activeCampaignIdx = -1;
     Graph activeGraph;
     LevelMetadata activeMeta;
@@ -773,11 +796,14 @@ int main(int argc, char** argv) {
     const float setRetW = 330.f;
     const float setRetH = 48.f;
 
-    // Main Menu geometry (D1-matching left-aligned stack so vault_door_bg shines on the right)
-    const float menuBtnX = 90.f;
-    const float menuBtnW = 380.f;
-    const float menuBtnH = 54.f;
-    const float menuBtnY[4] = { 290.f, 362.f, 434.f, 506.f };
+    // Main Menu geometry (exact D1 plain-list layout from src/run/run_render.inc)
+    static const int MENU_ITEM_COUNT = 4;
+    const char* menuItems[MENU_ITEM_COUNT] = {
+        "1.  START CAMPAIGN",
+        "2.  INSTRUCTIONS",
+        "3.  SETTINGS",
+        "4.  EXIT"
+    };
 
     auto openMission = [&](int idx) -> bool {
         if (idx < 0 || idx >= CAMPAIGN_COUNT) return false;
@@ -856,49 +882,115 @@ int main(int argc, char** argv) {
         target.clear(sf::Color(7, 13, 11));
 
         // =====================================================================
-        // 1. MAIN MENU (D1 vault_door_bg + split-color title + green/dark buttons)
+        // 1. MAIN MENU (exact match to D1 src/run/run_render.inc SCREEN_MAIN_MENU)
         // =====================================================================
         if (currentScreen == SCREEN_MAIN_MENU) {
-            drawVaultMenuBg();
-            Renderer::drawScreenChrome(target, menuFont, W, H,
-                                       "ESCAPE NETWORK  |  v1.0.0",
-                                       "DELIVERABLE 02 // GRAPH CAMPAIGN");
+            if (vaultBgSprite.has_value()) {
+                target.draw(*vaultBgSprite);
+            }
 
-            const float titleX = 90.f;
-            const float titleY = 84.f;
-            Renderer::drawSplitTitle(target, menuFont, "ESCAPE ", "NETWORK", 54, titleX, titleY, false);
+            const sf::Color menuBright(0, 255, 65);
 
+            // Thin green border rectangle around entire screen
+            sf::RectangleShape screenBorder({W - 32.f, H - 32.f});
+            screenBorder.setPosition({16.f, 16.f});
+            screenBorder.setFillColor(sf::Color::Transparent);
+            screenBorder.setOutlineColor(sf::Color(0, 255, 65, 110));
+            screenBorder.setOutlineThickness(1.f);
+            target.draw(screenBorder);
+
+            // Top-left title: "ESCAPE" (#00FF41) + "NETWORK" (#FFFFFF)
+            const float titleX = 100.f;
+            const float titleY = 96.f;
+            const float escapeAdv = measureAdvanceWidth(menuFont, "ESCAPE ", 64, true);
+
+            sf::Text titleWord1(menuFont, "ESCAPE", 64);
+            titleWord1.setStyle(sf::Text::Bold);
+            titleWord1.setFillColor(menuBright);
+            titleWord1.setPosition({titleX, titleY});
+            target.draw(titleWord1);
+
+            sf::Text titleWord2(menuFont, "NETWORK", 64);
+            titleWord2.setStyle(sf::Text::Bold);
+            titleWord2.setFillColor(sf::Color::White);
+            titleWord2.setPosition({titleX + escapeAdv, titleY});
+            target.draw(titleWord2);
+
+            // Subtle accent line under title
             sf::RectangleShape titleLine({540.f, 1.5f});
-            titleLine.setPosition({titleX, titleY + 74.f});
-            titleLine.setFillColor(sf::Color(0, 255, 65, 170));
+            titleLine.setPosition({titleX, titleY + 86.f});
+            titleLine.setFillColor(sf::Color(0, 255, 65, 160));
             target.draw(titleLine);
 
+            // Subtitle below title
             sf::Text sub(menuFont, "VAULT HEIST  .  5 ACTS  .  10 MISSIONS", 15);
-            sub.setFillColor(d1Gold());
-            sub.setPosition({titleX, titleY + 88.f});
+            sub.setFillColor(sf::Color(255, 210, 40));
+            sub.setPosition({titleX, titleY + 100.f});
             target.draw(sub);
 
-            Renderer::drawButton(target, menuFont, "1.  START CAMPAIGN",
-                                 menuBtnX, menuBtnY[0], menuBtnW, menuBtnH,
-                                 Renderer::isInside(mx, my, menuBtnX, menuBtnY[0], menuBtnW, menuBtnH),
-                                 sf::Color(8, 30, 16, 232), d1Green(), 17);
-            Renderer::drawButton(target, menuFont, "2.  INSTRUCTIONS",
-                                 menuBtnX, menuBtnY[1], menuBtnW, menuBtnH,
-                                 Renderer::isInside(mx, my, menuBtnX, menuBtnY[1], menuBtnW, menuBtnH),
-                                 d1BtnFill(), d1Green(), 17);
-            Renderer::drawButton(target, menuFont, "3.  SETTINGS",
-                                 menuBtnX, menuBtnY[2], menuBtnW, menuBtnH,
-                                 Renderer::isInside(mx, my, menuBtnX, menuBtnY[2], menuBtnW, menuBtnH),
-                                 d1BtnFill(), d1Green(), 17);
-            Renderer::drawButton(target, menuFont, "4.  EXIT",
-                                 menuBtnX, menuBtnY[3], menuBtnW, menuBtnH,
-                                 Renderer::isInside(mx, my, menuBtnX, menuBtnY[3], menuBtnW, menuBtnH),
-                                 sf::Color(36, 12, 14, 230), d1Red(), 17);
+            // Top-right corner: "SECURE SYSTEM ▪"
+            const float ssW = measureAdvanceWidth(menuFont, "SECURE SYSTEM", 14, false);
+            sf::Text ssTxt(menuFont, "SECURE SYSTEM", 14);
+            ssTxt.setFillColor(sf::Color::White);
+            ssTxt.setPosition({W - 62.f - ssW, 34.f});
+            target.draw(ssTxt);
 
-            sf::Text hint(bodyFont, "Select an operation or press [Esc] to exit.", 14);
-            hint.setFillColor(d1GreenSubtle());
-            hint.setPosition({menuBtnX, 586.f});
-            target.draw(hint);
+            sf::RectangleShape topSq({10.f, 10.f});
+            topSq.setPosition({W - 46.f, 37.f});
+            topSq.setFillColor(menuBright);
+            target.draw(topSq);
+
+            // Left-aligned plain-list menu (x = 128, starting y = 300, spacing 70px, size 24)
+            for (int i = 0; i < MENU_ITEM_COUNT; ++i) {
+                const float itemY = 300.f + static_cast<float>(i) * 70.f;
+                const bool sel = (i == menuSelectedIdx);
+                if (sel) {
+                    sf::Text marker(menuFont, ">", 24);
+                    marker.setStyle(sf::Text::Bold);
+                    marker.setFillColor(menuBright);
+                    marker.setPosition({96.f, itemY});
+                    target.draw(marker);
+
+                    sf::Text itemTxt(menuFont, menuItems[i], 24);
+                    itemTxt.setStyle(sf::Text::Bold);
+                    itemTxt.setFillColor(menuBright);
+                    itemTxt.setPosition({128.f, itemY});
+                    target.draw(itemTxt);
+
+                    sf::RectangleShape itemUnderline({360.f, 2.f});
+                    itemUnderline.setPosition({128.f, itemY + 36.f});
+                    itemUnderline.setFillColor(menuBright);
+                    target.draw(itemUnderline);
+                } else {
+                    sf::Text itemTxt(menuFont, menuItems[i], 24);
+                    itemTxt.setFillColor(sf::Color::White);
+                    itemTxt.setPosition({128.f, itemY});
+                    target.draw(itemTxt);
+                }
+            }
+
+            // Bottom full-width thin green line (height 1px, #00FF41)
+            sf::RectangleShape bottomLine({W - 32.f, 1.f});
+            bottomLine.setPosition({16.f, H - 64.f});
+            bottomLine.setFillColor(menuBright);
+            target.draw(bottomLine);
+
+            // Bottom-left and bottom-right small green squares
+            sf::RectangleShape blSq({10.f, 10.f});
+            blSq.setPosition({32.f, H - 44.f});
+            blSq.setFillColor(menuBright);
+            target.draw(blSq);
+
+            sf::RectangleShape brSq({10.f, 10.f});
+            brSq.setPosition({W - 42.f, H - 44.f});
+            brSq.setFillColor(menuBright);
+            target.draw(brSq);
+
+            // Bottom-left version text
+            sf::Text verTxt(menuFont, "v1.0.0", 14);
+            verTxt.setFillColor(sf::Color::White);
+            verTxt.setPosition({58.f, H - 48.f});
+            target.draw(verTxt);
         }
 
         // =====================================================================
@@ -1410,6 +1502,19 @@ int main(int argc, char** argv) {
                 window.close();
             }
 
+            if (const auto* mm = event->getIf<sf::Event::MouseMoved>()) {
+                if (currentScreen == SCREEN_MAIN_MENU) {
+                    sf::Vector2f mp = window.mapPixelToCoords(mm->position);
+                    for (int i = 0; i < MENU_ITEM_COUNT; ++i) {
+                        float itemY = 300.f + static_cast<float>(i) * 70.f;
+                        if (Renderer::isInside(mp.x, mp.y, 90.f, itemY - 10.f, 430.f, 54.f)) {
+                            menuSelectedIdx = i;
+                            break;
+                        }
+                    }
+                }
+            }
+
             if (const auto* mr = event->getIf<sf::Event::MouseButtonReleased>()) {
                 if (mr->button == sf::Mouse::Button::Left) {
                     draggingVolume = false;
@@ -1430,6 +1535,34 @@ int main(int argc, char** argv) {
                     } else {
                         window.close();
                     }
+                } else if (currentScreen == SCREEN_MAIN_MENU) {
+                    auto activateMenuIdx = [&](int idx) {
+                        if (idx == 0) {
+                            playSfx(menuClickSnd);
+                            currentScreen = SCREEN_CAMPAIGN_MAP;
+                        } else if (idx == 1) {
+                            playSfx(menuClickSnd);
+                            currentScreen = SCREEN_INSTRUCTIONS;
+                        } else if (idx == 2) {
+                            playSfx(menuClickSnd);
+                            currentScreen = SCREEN_SETTINGS;
+                        } else if (idx == 3) {
+                            playSfx(escSnd);
+                            window.close();
+                        }
+                    };
+                    if (kp->code == sf::Keyboard::Key::Up || kp->code == sf::Keyboard::Key::W) {
+                        menuSelectedIdx = (menuSelectedIdx + MENU_ITEM_COUNT - 1) % MENU_ITEM_COUNT;
+                        playSfx(menuClickSnd);
+                    } else if (kp->code == sf::Keyboard::Key::Down || kp->code == sf::Keyboard::Key::S) {
+                        menuSelectedIdx = (menuSelectedIdx + 1) % MENU_ITEM_COUNT;
+                        playSfx(menuClickSnd);
+                    } else if (kp->code == sf::Keyboard::Key::Enter || kp->code == sf::Keyboard::Key::Space) {
+                        activateMenuIdx(menuSelectedIdx);
+                    } else if (kp->code == sf::Keyboard::Key::Num1) { menuSelectedIdx = 0; activateMenuIdx(0); }
+                    else if (kp->code == sf::Keyboard::Key::Num2) { menuSelectedIdx = 1; activateMenuIdx(1); }
+                    else if (kp->code == sf::Keyboard::Key::Num3) { menuSelectedIdx = 2; activateMenuIdx(2); }
+                    else if (kp->code == sf::Keyboard::Key::Num4) { menuSelectedIdx = 3; activateMenuIdx(3); }
                 } else if (currentScreen == SCREEN_SETTINGS) {
                     if (kp->code == sf::Keyboard::Key::Left) {
                         settings.volume = clampInt(settings.volume - 5, 0, 100);
@@ -1467,18 +1600,25 @@ int main(int argc, char** argv) {
                 float cy = clickPos.y;
 
                 if (currentScreen == SCREEN_MAIN_MENU) {
-                    if (Renderer::isInside(cx, cy, menuBtnX, menuBtnY[0], menuBtnW, menuBtnH)) {
-                        playSfx(menuClickSnd);
-                        currentScreen = SCREEN_CAMPAIGN_MAP;
-                    } else if (Renderer::isInside(cx, cy, menuBtnX, menuBtnY[1], menuBtnW, menuBtnH)) {
-                        playSfx(menuClickSnd);
-                        currentScreen = SCREEN_INSTRUCTIONS;
-                    } else if (Renderer::isInside(cx, cy, menuBtnX, menuBtnY[2], menuBtnW, menuBtnH)) {
-                        playSfx(menuClickSnd);
-                        currentScreen = SCREEN_SETTINGS;
-                    } else if (Renderer::isInside(cx, cy, menuBtnX, menuBtnY[3], menuBtnW, menuBtnH)) {
-                        playSfx(escSnd);
-                        window.close();
+                    for (int i = 0; i < MENU_ITEM_COUNT; ++i) {
+                        float itemY = 300.f + static_cast<float>(i) * 70.f;
+                        if (Renderer::isInside(cx, cy, 90.f, itemY - 10.f, 430.f, 54.f)) {
+                            menuSelectedIdx = i;
+                            if (i == 0) {
+                                playSfx(menuClickSnd);
+                                currentScreen = SCREEN_CAMPAIGN_MAP;
+                            } else if (i == 1) {
+                                playSfx(menuClickSnd);
+                                currentScreen = SCREEN_INSTRUCTIONS;
+                            } else if (i == 2) {
+                                playSfx(menuClickSnd);
+                                currentScreen = SCREEN_SETTINGS;
+                            } else if (i == 3) {
+                                playSfx(escSnd);
+                                window.close();
+                            }
+                            break;
+                        }
                     }
                 } else if (currentScreen == SCREEN_INSTRUCTIONS) {
                     if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f - 150.f, 650.f, 300.f, 48.f)) {
@@ -1562,8 +1702,9 @@ int main(int argc, char** argv) {
         // Hover SFX tracking (exact same behavior as D1 menus)
         int curHoverId = -1;
         if (currentScreen == SCREEN_MAIN_MENU) {
-            for (int i = 0; i < 4; ++i) {
-                if (Renderer::isInside(mx, my, menuBtnX, menuBtnY[i], menuBtnW, menuBtnH)) {
+            for (int i = 0; i < MENU_ITEM_COUNT; ++i) {
+                float itemY = 300.f + static_cast<float>(i) * 70.f;
+                if (Renderer::isInside(mx, my, 90.f, itemY - 10.f, 430.f, 54.f)) {
                     curHoverId = i;
                     break;
                 }
