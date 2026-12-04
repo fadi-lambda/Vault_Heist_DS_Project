@@ -15,11 +15,27 @@
 #include "ScoreManager.h"
 #include "StatePanel.h"
 #include "Validator.h"
+#include <SFML/Audio.hpp>
 #include <SFML/Graphics.hpp>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 using namespace EscapeNetwork;
 
@@ -31,6 +47,147 @@ static const int SCREEN_INSTRUCTIONS = 1;
 static const int SCREEN_CAMPAIGN_MAP = 2;
 static const int SCREEN_LEVEL_PLAY   = 3;
 static const int SCREEN_RESULT       = 4;
+static const int SCREEN_SETTINGS     = 5;
+
+static inline int clampInt(int v, int lo, int hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static inline float clampFloat(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+struct AppPaths {
+    std::filesystem::path exeDir;
+    std::filesystem::path repoRoot;
+    std::filesystem::path settingsFile;
+};
+
+struct AppSettings {
+    int volume;
+    bool fullscreen;
+    AppSettings() : volume(35), fullscreen(false) {}
+};
+
+AppPaths resolveAppPaths() {
+    AppPaths p;
+#ifdef _WIN32
+    wchar_t buf[MAX_PATH];
+    DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        p.exeDir = std::filesystem::path(buf).parent_path();
+    } else {
+        p.exeDir = std::filesystem::current_path();
+    }
+#else
+    p.exeDir = std::filesystem::current_path();
+#endif
+
+    auto findRootFrom = [](std::filesystem::path cur, std::filesystem::path& out) -> bool {
+        for (int i = 0; i < 8; ++i) {
+            if (std::filesystem::exists(cur / "CMakeLists.txt") &&
+                std::filesystem::exists(cur / "assets")) {
+                out = cur;
+                return true;
+            }
+            std::filesystem::path parent = cur.parent_path();
+            if (parent.empty() || parent == cur) break;
+            cur = parent;
+        }
+        return false;
+    };
+
+    if (!findRootFrom(p.exeDir, p.repoRoot)) {
+        if (!findRootFrom(std::filesystem::current_path(), p.repoRoot)) {
+            p.repoRoot = p.exeDir;
+        }
+    }
+
+    p.settingsFile = p.repoRoot / "vault_settings.json";
+    return p;
+}
+
+std::string findAssetPath(const AppPaths& paths, const char* relPath) {
+    const std::filesystem::path candidates[6] = {
+        paths.exeDir / relPath,
+        paths.repoRoot / relPath,
+        std::filesystem::path(relPath),
+        std::filesystem::path("..") / relPath,
+        std::filesystem::path("../..") / relPath,
+        std::filesystem::path("../../..") / relPath
+    };
+    for (int i = 0; i < 6; ++i) {
+        if (std::filesystem::exists(candidates[i])) {
+            return candidates[i].string();
+        }
+    }
+    return std::string(relPath);
+}
+
+// Hand-rolled JSON reader/writer for shared vault_settings.json at repo root.
+AppSettings loadAppSettings(const std::filesystem::path& settingsFile) {
+    AppSettings s;
+    std::ifstream in(settingsFile);
+    if (!in.is_open()) return s;
+
+    std::string content;
+    std::string line;
+    while (std::getline(in, line)) {
+        content += line;
+        content += '\n';
+    }
+    in.close();
+
+    // Parse "volume": 0..100
+    std::size_t keyPos = content.find("\"volume\"");
+    if (keyPos != std::string::npos) {
+        std::size_t colonPos = content.find(':', keyPos + 8);
+        if (colonPos != std::string::npos) {
+            std::size_t pos = colonPos + 1;
+            while (pos < content.size() && std::isspace(static_cast<unsigned char>(content[pos]))) ++pos;
+            if (pos < content.size()) {
+                char* endPtr = nullptr;
+                double parsed = std::strtod(content.c_str() + pos, &endPtr);
+                if (endPtr != content.c_str() + pos) {
+                    s.volume = clampInt(static_cast<int>(parsed + 0.5), 0, 100);
+                }
+            }
+        }
+    }
+
+    // Parse "fullscreen": true | false
+    std::size_t fsPos = content.find("\"fullscreen\"");
+    if (fsPos != std::string::npos) {
+        std::size_t colonPos = content.find(':', fsPos + 12);
+        if (colonPos != std::string::npos) {
+            std::size_t pos = colonPos + 1;
+            while (pos < content.size() && std::isspace(static_cast<unsigned char>(content[pos]))) ++pos;
+            if (pos + 4 <= content.size() && content.compare(pos, 4, "true") == 0) {
+                s.fullscreen = true;
+            } else if (pos + 5 <= content.size() && content.compare(pos, 5, "false") == 0) {
+                s.fullscreen = false;
+            }
+        }
+    }
+
+    return s;
+}
+
+bool saveAppSettings(const std::filesystem::path& settingsFile, const AppSettings& s) {
+    int clampedVol = clampInt(s.volume, 0, 100);
+    std::ofstream out(settingsFile, std::ios::trunc);
+    if (!out.is_open()) return false;
+    out << "{\n";
+    out << "  \"volume\": " << clampedVol << ",\n";
+    out << "  \"fullscreen\": " << (s.fullscreen ? "true" : "false") << "\n";
+    out << "}\n";
+    out.close();
+    return out.good();
+}
 
 struct CampaignEntry {
     int levelId;
@@ -93,21 +250,6 @@ struct MissionSimulation {
         isRouteMission = false;
     }
 };
-
-bool loadFontWithFallback(sf::Font& font) {
-    const char* candidates[] = {
-        "assets/fonts/arial.ttf",
-        "../assets/fonts/arial.ttf",
-        "../../assets/fonts/arial.ttf",
-        "../../../assets/fonts/arial.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-        "C:/Windows/Fonts/segoeui.ttf"
-    };
-    for (const char* path : candidates) {
-        if (font.openFromFile(path)) return true;
-    }
-    return false;
-}
 
 std::string joinInts(const int* arr, int count, const char* sep = " -> ") {
     std::string s;
@@ -479,16 +621,107 @@ void applySimStepToVisuals(const MissionSimulation& sim, int stepIdx, GraphVisua
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     constexpr unsigned int WIN_W = 1280;
     constexpr unsigned int WIN_H = 800;
 
-    sf::RenderWindow window(sf::VideoMode({WIN_W, WIN_H}), "Vault Heist: The Escape Network");
-    window.setFramerateLimit(60);
+    bool captureEvidence = false;
+    std::string captureMenusDir;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--capture-evidence") == 0) {
+            captureEvidence = true;
+        } else if (std::strcmp(argv[i], "--capture-menus") == 0 && i + 1 < argc) {
+            captureMenusDir = argv[++i];
+        }
+    }
+    const bool headlessMode = captureEvidence || !captureMenusDir.empty();
 
-    sf::Font font;
-    if (!loadFontWithFallback(font)) {
-        std::cerr << "Warning: Could not load a UI font; text may not render.\n";
+    const AppPaths paths = resolveAppPaths();
+    AppSettings settings = loadAppSettings(paths.settingsFile);
+
+    // Load exact same fonts as D1 (Vault_Heist): Orbitron-Medium for headers, arial for body
+    sf::Font bodyFont;
+    bool bodyFontLoaded = bodyFont.openFromFile(findAssetPath(paths, "assets/fonts/arial.ttf")) ||
+                          bodyFont.openFromFile("C:/Windows/Fonts/arial.ttf") ||
+                          bodyFont.openFromFile("C:/Windows/Fonts/segoeui.ttf");
+    if (!bodyFontLoaded) {
+        std::cerr << "Warning: Could not load arial.ttf; body text may not render.\n";
+    }
+
+    sf::Font monoFont;
+    bool monoFontLoaded = monoFont.openFromFile(findAssetPath(paths, "assets/fonts/Orbitron-Medium.ttf")) ||
+                          monoFont.openFromFile("C:/Windows/Fonts/consola.ttf") ||
+                          monoFont.openFromFile("C:/Windows/Fonts/cour.ttf");
+    const sf::Font& menuFont = monoFontLoaded ? monoFont : bodyFont;
+
+    // Load exact same menu background image as D1 (assets/images/vault_door_bg.png)
+    sf::Texture vaultBgTex;
+    bool vaultBgLoaded = vaultBgTex.loadFromFile(findAssetPath(paths, "assets/images/vault_door_bg.png"));
+    if (vaultBgLoaded) vaultBgTex.setSmooth(true);
+    std::optional<sf::Sprite> vaultBgSprite;
+    if (vaultBgLoaded) {
+        vaultBgSprite.emplace(vaultBgTex);
+        sf::Vector2u sz = vaultBgTex.getSize();
+        if (sz.x > 0 && sz.y > 0) {
+            vaultBgSprite->setScale({
+                static_cast<float>(WIN_W) / static_cast<float>(sz.x),
+                static_cast<float>(WIN_H) / static_cast<float>(sz.y)
+            });
+        }
+    }
+
+    // Load exact same audio files as D1 (skipped in headless capture mode)
+    sf::SoundBuffer menuClickBuf, campaignClickBuf, escBuf, missionStartBuf, levelCompleteBuf, levelFailBuf;
+    std::optional<sf::Sound> menuClickSnd, campaignClickSnd, escSnd, missionStartSnd, levelCompleteSnd, levelFailSnd;
+    sf::Music bgm;
+    bool bgmLoaded = false;
+
+    if (!headlessMode) {
+        if (menuClickBuf.loadFromFile(findAssetPath(paths, "assets/sounds/click_hover_sound_for_main_menu.mp3"))) {
+            menuClickSnd.emplace(menuClickBuf);
+        }
+        if (campaignClickBuf.loadFromFile(findAssetPath(paths, "assets/sounds/click_hover_sound_in_acts_menu_and_levels.mp3"))) {
+            campaignClickSnd.emplace(campaignClickBuf);
+        }
+        if (escBuf.loadFromFile(findAssetPath(paths, "assets/sounds/ESC.mp3"))) {
+            escSnd.emplace(escBuf);
+        }
+        if (missionStartBuf.loadFromFile(findAssetPath(paths, "assets/sounds/starting_new_mission.wav"))) {
+            missionStartSnd.emplace(missionStartBuf);
+        }
+        if (levelCompleteBuf.loadFromFile(findAssetPath(paths, "assets/sounds/Level_completevictory.mp3"))) {
+            levelCompleteSnd.emplace(levelCompleteBuf);
+        }
+        if (levelFailBuf.loadFromFile(findAssetPath(paths, "assets/sounds/Level_failalarm.wav"))) {
+            levelFailSnd.emplace(levelFailBuf);
+        }
+        bgmLoaded = bgm.openFromFile(findAssetPath(paths, "assets/sounds/BGM.MP3")) ||
+                    bgm.openFromFile(findAssetPath(paths, "assets/sounds/BGM.mp3"));
+    }
+
+    auto applyAudioVolume = [&](int vol) {
+        float fv = static_cast<float>(clampInt(vol, 0, 100));
+        if (bgmLoaded) bgm.setVolume(fv);
+        if (menuClickSnd.has_value())     menuClickSnd->setVolume(fv);
+        if (campaignClickSnd.has_value()) campaignClickSnd->setVolume(fv);
+        if (escSnd.has_value())           escSnd->setVolume(fv);
+        if (missionStartSnd.has_value())  missionStartSnd->setVolume(fv);
+        if (levelCompleteSnd.has_value()) levelCompleteSnd->setVolume(fv);
+        if (levelFailSnd.has_value())     levelFailSnd->setVolume(fv);
+    };
+
+    auto playSfx = [&](std::optional<sf::Sound>& snd) {
+        if (!headlessMode && settings.volume > 0 && snd.has_value()) {
+            snd->play();
+        }
+    };
+
+    if (!headlessMode) {
+        applyAudioVolume(settings.volume);
+        if (bgmLoaded) {
+            bgm.setLooping(true);
+            bgm.play();
+        }
     }
 
     Renderer renderer;
@@ -522,14 +755,38 @@ int main() {
     bool level12DfsMode = false;
     std::string statusText = "Select a mission from the Campaign Map to begin.";
 
-    auto openMission = [&](int idx) {
-        if (idx < 0 || idx >= CAMPAIGN_COUNT) return;
+    // Settings panel geometry (centered, matching D1 SCREEN_SETTINGS)
+    const float setPanelW = 720.f;
+    const float setPanelH = 400.f;
+    const float setPanelX = (static_cast<float>(WIN_W) - setPanelW) * 0.5f;
+    const float setPanelY = 165.f;
+    const float volSliderX = setPanelX + 60.f;
+    const float volSliderY = setPanelY + 104.f;
+    const float volSliderW = setPanelW - 120.f;
+    const float volSliderH = 14.f;
+    const float fsBtnX = setPanelX + 60.f;
+    const float fsBtnY = setPanelY + 236.f;
+    const float fsBtnW = setPanelW - 120.f;
+    const float fsBtnH = 54.f;
+    const float setRetX = static_cast<float>(WIN_W) * 0.5f - 165.f;
+    const float setRetY = 615.f;
+    const float setRetW = 330.f;
+    const float setRetH = 48.f;
+
+    // Main Menu geometry (D1-matching left-aligned stack so vault_door_bg shines on the right)
+    const float menuBtnX = 90.f;
+    const float menuBtnW = 380.f;
+    const float menuBtnH = 54.f;
+    const float menuBtnY[4] = { 290.f, 362.f, 434.f, 506.f };
+
+    auto openMission = [&](int idx) -> bool {
+        if (idx < 0 || idx >= CAMPAIGN_COUNT) return false;
         Graph loadedGraph;
         LevelMetadata loadedMeta;
         std::string err;
         if (!levelManager.loadLevelById(campaign[idx].levelId, loadedGraph, loadedMeta, err)) {
             statusText = "Error loading level: " + err;
-            return;
+            return false;
         }
         activeCampaignIdx = idx;
         activeGraph = loadedGraph;
@@ -544,6 +801,8 @@ int main() {
         statePanel.setAlgorithm(sim.algorithmName, sim.stepCount);
         statusText = activeMeta.startStatus.empty() ? activeMeta.objective : activeMeta.startStatus;
         currentScreen = SCREEN_LEVEL_PLAY;
+        playSfx(missionStartSnd);
+        return true;
     };
 
     auto stepSimulation = [&]() {
@@ -561,6 +820,7 @@ int main() {
                 }
             }
             currentScreen = SCREEN_RESULT;
+            playSfx(sim.validOutcome ? levelCompleteSnd : levelFailSnd);
         }
     };
 
@@ -576,264 +836,334 @@ int main() {
             }
         }
         currentScreen = SCREEN_RESULT;
+        playSfx(sim.validOutcome ? levelCompleteSnd : levelFailSnd);
     };
 
-    while (window.isOpen()) {
-        sf::Vector2i mp = sf::Mouse::getPosition(window);
-        float mx = static_cast<float>(mp.x);
-        float my = static_cast<float>(mp.y);
+    // Shared frame renderer (used by both live window loop and headless screenshot capture)
+    auto renderFrame = [&](sf::RenderTarget& target, float mx, float my) {
+        const float W = static_cast<float>(WIN_W);
+        const float H = static_cast<float>(WIN_H);
 
-        while (const std::optional event = window.pollEvent()) {
-            if (event->is<sf::Event::Closed>()) {
-                window.close();
+        auto drawVaultMenuBg = [&]() {
+            if (vaultBgSprite.has_value()) {
+                target.draw(*vaultBgSprite);
             }
+            sf::RectangleShape scrim({W, H});
+            scrim.setFillColor(sf::Color(4, 10, 8, 125));
+            target.draw(scrim);
+        };
 
-            if (const auto* kp = event->getIf<sf::Event::KeyPressed>()) {
-                if (kp->code == sf::Keyboard::Key::Escape) {
-                    if (currentScreen == SCREEN_LEVEL_PLAY || currentScreen == SCREEN_RESULT) {
-                        currentScreen = SCREEN_CAMPAIGN_MAP;
-                    } else if (currentScreen == SCREEN_CAMPAIGN_MAP || currentScreen == SCREEN_INSTRUCTIONS) {
-                        currentScreen = SCREEN_MAIN_MENU;
-                    } else {
-                        window.close();
-                    }
-                } else if (currentScreen == SCREEN_LEVEL_PLAY) {
-                    if (kp->code == sf::Keyboard::Key::R) runToCompletion();
-                    else if (kp->code == sf::Keyboard::Key::Space || kp->code == sf::Keyboard::Key::S) stepSimulation();
-                    else if (kp->code == sf::Keyboard::Key::Backspace) openMission(activeCampaignIdx);
-                    else if (kp->code == sf::Keyboard::Key::T && activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12) {
-                        level12DfsMode = !level12DfsMode;
-                        openMission(activeCampaignIdx);
-                    } else if (kp->code == sf::Keyboard::Key::H && !activeMeta.hints.empty()) {
-                        statusText = "Hint: " + activeMeta.hints[hintIdx % activeMeta.hints.size()];
-                        hintIdx++;
-                    }
-                } else if (currentScreen == SCREEN_RESULT) {
-                    if (kp->code == sf::Keyboard::Key::R) openMission(activeCampaignIdx);
-                }
-            }
-
-            if (const auto* mc = event->getIf<sf::Event::MouseButtonPressed>()) {
-                if (mc->button != sf::Mouse::Button::Left) continue;
-                float cx = static_cast<float>(mc->position.x);
-                float cy = static_cast<float>(mc->position.y);
-
-                if (currentScreen == SCREEN_MAIN_MENU) {
-                    float bx = WIN_W * 0.5f - 180.f;
-                    if (Renderer::isInside(cx, cy, bx, 310.f, 360.f, 54.f)) {
-                        currentScreen = SCREEN_CAMPAIGN_MAP;
-                    } else if (Renderer::isInside(cx, cy, bx, 384.f, 360.f, 54.f)) {
-                        currentScreen = SCREEN_INSTRUCTIONS;
-                    } else if (Renderer::isInside(cx, cy, bx, 458.f, 360.f, 54.f)) {
-                        window.close();
-                    }
-                } else if (currentScreen == SCREEN_INSTRUCTIONS) {
-                    if (Renderer::isInside(cx, cy, WIN_W * 0.5f - 120.f, 680.f, 240.f, 48.f)) {
-                        currentScreen = SCREEN_MAIN_MENU;
-                    }
-                } else if (currentScreen == SCREEN_CAMPAIGN_MAP) {
-                    if (Renderer::isInside(cx, cy, 1050.f, 28.f, 190.f, 40.f)) {
-                        currentScreen = SCREEN_MAIN_MENU;
-                    }
-                    for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
-                        int actIdx = i / 2;
-                        int colIdx = i % 2;
-                        float rowY = 120.f + static_cast<float>(actIdx) * 124.f;
-                        float cardX = (colIdx == 0) ? 50.f : 655.f;
-                        if (Renderer::isInside(cx, cy, cardX, rowY + 34.f, 575.f, 66.f)) {
-                            openMission(i);
-                            break;
-                        }
-                    }
-                } else if (currentScreen == SCREEN_LEVEL_PLAY) {
-                    if (Renderer::isInside(cx, cy, 1060.f, 22.f, 185.f, 38.f)) {
-                        currentScreen = SCREEN_CAMPAIGN_MAP;
-                    } else if (Renderer::isInside(cx, cy, 900.f, 668.f, 105.f, 42.f)) {
-                        runToCompletion();
-                    } else if (Renderer::isInside(cx, cy, 1018.f, 668.f, 105.f, 42.f)) {
-                        stepSimulation();
-                    } else if (Renderer::isInside(cx, cy, 1136.f, 668.f, 105.f, 42.f)) {
-                        openMission(activeCampaignIdx);
-                    } else if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12 &&
-                               Renderer::isInside(cx, cy, 900.f, 718.f, 223.f, 36.f)) {
-                        level12DfsMode = !level12DfsMode;
-                        openMission(activeCampaignIdx);
-                    } else if (Renderer::isInside(cx, cy, 860.f, 22.f, 180.f, 38.f) && !activeMeta.hints.empty()) {
-                        statusText = "Hint: " + activeMeta.hints[hintIdx % activeMeta.hints.size()];
-                        hintIdx++;
-                    } else {
-                        int hitV = renderer.hitTestVertex(activeGraph, cx, cy, 40.f, 110.f);
-                        if (hitV >= 0) {
-                            selectedVertexId = hitV;
-                            activeVisuals.resizeFor(activeGraph);
-                            if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
-                                activeVisuals.vertexStates[hitV] = VS_CURRENT;
-                            }
-                            const Vertex* vPtr = activeGraph.getVertex(hitV);
-                            const auto& nbrs = activeGraph.getNeighbors(hitV);
-                            statusText = "Inspected [" + std::to_string(hitV) + "] " +
-                                         (vPtr ? vPtr->label : "") +
-                                         " | Degree/Neighbors: " + std::to_string(nbrs.size());
-                        }
-                    }
-                } else if (currentScreen == SCREEN_RESULT) {
-                    if (Renderer::isInside(cx, cy, WIN_W * 0.5f - 230.f, 560.f, 210.f, 50.f)) {
-                        openMission(activeCampaignIdx);
-                    } else if (Renderer::isInside(cx, cy, WIN_W * 0.5f + 20.f, 560.f, 210.f, 50.f)) {
-                        currentScreen = SCREEN_CAMPAIGN_MAP;
-                    }
-                }
-            }
-        }
-
-        window.clear(sf::Color(11, 17, 30));
+        target.clear(sf::Color(7, 13, 11));
 
         // =====================================================================
-        // 1. MAIN MENU
+        // 1. MAIN MENU (D1 vault_door_bg + split-color title + green/dark buttons)
         // =====================================================================
         if (currentScreen == SCREEN_MAIN_MENU) {
-            sf::Text title(font, "VAULT HEIST: THE ESCAPE NETWORK", 38);
-            title.setFillColor(sf::Color(245, 195, 55));
-            auto tb = title.getLocalBounds();
-            title.setOrigin({tb.position.x + tb.size.x * 0.5f, tb.position.y});
-            title.setPosition({WIN_W * 0.5f, 120.f});
-            window.draw(title);
+            drawVaultMenuBg();
+            Renderer::drawScreenChrome(target, menuFont, W, H,
+                                       "ESCAPE NETWORK  |  v1.0.0",
+                                       "DELIVERABLE 02 // GRAPH CAMPAIGN");
 
-            sf::Text sub(font, "Deliverable 02 // Graph Algorithms Campaign (5 Acts, 10 Missions)", 18);
-            sub.setFillColor(sf::Color(165, 190, 225));
-            auto sb = sub.getLocalBounds();
-            sub.setOrigin({sb.position.x + sb.size.x * 0.5f, sb.position.y});
-            sub.setPosition({WIN_W * 0.5f, 185.f});
-            window.draw(sub);
+            const float titleX = 90.f;
+            const float titleY = 84.f;
+            Renderer::drawSplitTitle(target, menuFont, "ESCAPE ", "NETWORK", 54, titleX, titleY, false);
 
-            float bx = WIN_W * 0.5f - 180.f;
-            Renderer::drawButton(window, font, "Start Campaign", bx, 310.f, 360.f, 54.f,
-                                 Renderer::isInside(mx, my, bx, 310.f, 360.f, 54.f),
-                                 sf::Color(28, 72, 118), sf::Color(70, 175, 245), 17);
-            Renderer::drawButton(window, font, "Instructions", bx, 384.f, 360.f, 54.f,
-                                 Renderer::isInside(mx, my, bx, 384.f, 360.f, 54.f),
-                                 sf::Color(30, 48, 76), sf::Color(90, 145, 220), 17);
-            Renderer::drawButton(window, font, "Exit", bx, 458.f, 360.f, 54.f,
-                                 Renderer::isInside(mx, my, bx, 458.f, 360.f, 54.f),
-                                 sf::Color(85, 32, 38), sf::Color(220, 85, 90), 17);
+            sf::RectangleShape titleLine({540.f, 1.5f});
+            titleLine.setPosition({titleX, titleY + 74.f});
+            titleLine.setFillColor(sf::Color(0, 255, 65, 170));
+            target.draw(titleLine);
 
-            sf::Text footer(font, "Click an option or press [Esc] to quit", 13);
-            footer.setFillColor(sf::Color(125, 145, 175));
-            auto fb = footer.getLocalBounds();
-            footer.setOrigin({fb.position.x + fb.size.x * 0.5f, fb.position.y});
-            footer.setPosition({WIN_W * 0.5f, 560.f});
-            window.draw(footer);
+            sf::Text sub(menuFont, "VAULT HEIST  .  5 ACTS  .  10 MISSIONS", 15);
+            sub.setFillColor(d1Gold());
+            sub.setPosition({titleX, titleY + 88.f});
+            target.draw(sub);
+
+            Renderer::drawButton(target, menuFont, "1.  START CAMPAIGN",
+                                 menuBtnX, menuBtnY[0], menuBtnW, menuBtnH,
+                                 Renderer::isInside(mx, my, menuBtnX, menuBtnY[0], menuBtnW, menuBtnH),
+                                 sf::Color(8, 30, 16, 232), d1Green(), 17);
+            Renderer::drawButton(target, menuFont, "2.  INSTRUCTIONS",
+                                 menuBtnX, menuBtnY[1], menuBtnW, menuBtnH,
+                                 Renderer::isInside(mx, my, menuBtnX, menuBtnY[1], menuBtnW, menuBtnH),
+                                 d1BtnFill(), d1Green(), 17);
+            Renderer::drawButton(target, menuFont, "3.  SETTINGS",
+                                 menuBtnX, menuBtnY[2], menuBtnW, menuBtnH,
+                                 Renderer::isInside(mx, my, menuBtnX, menuBtnY[2], menuBtnW, menuBtnH),
+                                 d1BtnFill(), d1Green(), 17);
+            Renderer::drawButton(target, menuFont, "4.  EXIT",
+                                 menuBtnX, menuBtnY[3], menuBtnW, menuBtnH,
+                                 Renderer::isInside(mx, my, menuBtnX, menuBtnY[3], menuBtnW, menuBtnH),
+                                 sf::Color(36, 12, 14, 230), d1Red(), 17);
+
+            sf::Text hint(bodyFont, "Select an operation or press [Esc] to exit.", 14);
+            hint.setFillColor(d1GreenSubtle());
+            hint.setPosition({menuBtnX, 586.f});
+            target.draw(hint);
         }
 
         // =====================================================================
-        // 2. INSTRUCTIONS
+        // 2. INSTRUCTIONS (D1 vault_door_bg + dark/green corner-accented panel)
         // =====================================================================
         else if (currentScreen == SCREEN_INSTRUCTIONS) {
-            Renderer::drawPanel(window, 140.f, 80.f, 1000.f, 560.f,
-                                sf::Color(17, 25, 42), sf::Color(70, 140, 220));
-            sf::Text hdr(font, "MISSION BRIEFING & CONTROLS", 26);
-            hdr.setFillColor(sf::Color(245, 195, 55));
-            hdr.setPosition({180.f, 110.f});
-            window.draw(hdr);
+            drawVaultMenuBg();
+            Renderer::drawScreenChrome(target, menuFont, W, H,
+                                       "MISSION BRIEFING",
+                                       "PRESS [ESC] TO RETURN");
+
+            Renderer::drawPanel(target, 120.f, 76.f, 1040.f, 540.f,
+                                d1PanelFill(), d1Green(), 1.5f, true, 14.f, 3.f);
+
+            sf::Text hdr(menuFont, "MISSION BRIEFING & CONTROLS", 28);
+            hdr.setStyle(sf::Text::Bold);
+            hdr.setFillColor(d1Green());
+            hdr.setPosition({164.f, 108.f});
+            target.draw(hdr);
+
+            sf::RectangleShape div({952.f, 1.5f});
+            div.setPosition({164.f, 154.f});
+            div.setFillColor(sf::Color(0, 255, 65, 140));
+            target.draw(div);
 
             std::string body =
                 "1. Navigate 5 Acts (10 missions) from Vault District to the Airfield.\n"
                 "2. Click vertices on the graph canvas to inspect degrees and neighbors.\n"
-                "3. Use Run [R], Step [Space], Restart [Backspace], and Hint [H] controls.\n"
+                "3. Use Run [R], Step [Space / S], Restart [Backspace], and Hint [H] controls.\n"
                 "4. Visual Cues: Grey = Unvisited | Gold (*) = Current | Blue (?) = Frontier\n"
                 "   Teal (~) = Visited | Green (OK) = Accepted | Red (X) = Rejected.\n"
                 "5. Heat & Stars: Minimize mistakes and path cost to earn 3 stars!\n"
-                "6. Press [Esc] anytime to return to the previous menu.";
-            sf::Text txt(font, body, 16);
-            txt.setFillColor(sf::Color(215, 225, 242));
-            txt.setPosition({180.f, 180.f});
-            txt.setLineSpacing(1.5f);
-            window.draw(txt);
+                "6. Press [Esc] anytime to return to the previous screen.";
+            sf::Text txt(bodyFont, body, 17);
+            txt.setFillColor(d1TextBody());
+            txt.setPosition({164.f, 184.f});
+            txt.setLineSpacing(1.55f);
+            target.draw(txt);
 
-            Renderer::drawButton(window, font, "Back to Menu [Esc]", WIN_W * 0.5f - 120.f, 680.f, 240.f, 48.f,
-                                 Renderer::isInside(mx, my, WIN_W * 0.5f - 120.f, 680.f, 240.f, 48.f));
+            Renderer::drawButton(target, menuFont, "Back to Menu [Esc]",
+                                 W * 0.5f - 150.f, 650.f, 300.f, 48.f,
+                                 Renderer::isInside(mx, my, W * 0.5f - 150.f, 650.f, 300.f, 48.f),
+                                 d1BtnFill(), d1Green(), 15);
         }
 
         // =====================================================================
-        // 3. CAMPAIGN MAP (5 ACTS, 10 MISSIONS)
+        // 3. SETTINGS SCREEN (Matches D1 SCREEN_SETTINGS chrome + shared JSON)
+        // =====================================================================
+        else if (currentScreen == SCREEN_SETTINGS) {
+            drawVaultMenuBg();
+            Renderer::drawScreenChrome(target, menuFont, W, H,
+                                       "SYSTEM SETTINGS",
+                                       "SYNCED WITH VAULT_SETTINGS.JSON");
+
+            sf::Text hdr(menuFont, "SYSTEM SETTINGS", 32);
+            hdr.setStyle(sf::Text::Bold);
+            hdr.setFillColor(d1Green());
+            hdr.setPosition({50.f, 34.f});
+            target.draw(hdr);
+
+            sf::Text sub(bodyFont, "Changes take effect immediately and sync with Vault Heist.", 15);
+            sub.setFillColor(sf::Color::White);
+            sub.setPosition({50.f, 78.f});
+            target.draw(sub);
+
+            sf::RectangleShape hdrLine({W - 100.f, 1.f});
+            hdrLine.setPosition({50.f, 108.f});
+            hdrLine.setFillColor(sf::Color(0, 255, 65, 140));
+            target.draw(hdrLine);
+
+            // Main settings panel (exact D1 chrome: dark fill, bright-green outline, corner accents)
+            Renderer::drawPanel(target, setPanelX, setPanelY, setPanelW, setPanelH,
+                                sf::Color(6, 14, 10, 234), d1Green(), 1.5f, true, 14.f, 3.f);
+
+            // 1) Master Volume Slider
+            sf::Text volLbl(menuFont, "MASTER VOLUME", 16);
+            volLbl.setStyle(sf::Text::Bold);
+            volLbl.setFillColor(sf::Color::White);
+            volLbl.setPosition({volSliderX, setPanelY + 50.f});
+            target.draw(volLbl);
+
+            const std::string volPctStr = std::to_string(settings.volume) + "%";
+            const float volW = Renderer::measureTextWidth(menuFont, volPctStr, 18, true);
+            sf::Text volVal(menuFont, volPctStr, 18);
+            volVal.setStyle(sf::Text::Bold);
+            volVal.setFillColor(d1Gold());
+            volVal.setPosition({volSliderX + volSliderW - volW, setPanelY + 48.f});
+            target.draw(volVal);
+
+            sf::RectangleShape track({volSliderW, volSliderH});
+            track.setPosition({volSliderX, volSliderY});
+            track.setFillColor(sf::Color(10, 20, 14));
+            track.setOutlineColor(d1GreenDim());
+            track.setOutlineThickness(1.5f);
+            target.draw(track);
+
+            float ratio = static_cast<float>(clampInt(settings.volume, 0, 100)) / 100.f;
+            if (ratio > 0.f) {
+                sf::RectangleShape fill({volSliderW * ratio, volSliderH});
+                fill.setPosition({volSliderX, volSliderY});
+                fill.setFillColor(d1Green());
+                target.draw(fill);
+            }
+
+            sf::RectangleShape thumb({16.f, 28.f});
+            thumb.setPosition({volSliderX + volSliderW * ratio - 8.f, volSliderY - 7.f});
+            thumb.setFillColor(d1Gold());
+            thumb.setOutlineColor(sf::Color::White);
+            thumb.setOutlineThickness(1.f);
+            target.draw(thumb);
+
+            sf::Text volHint(bodyFont, "Click or drag slider, or use [Left] / [Right] keys (0% - 100%).", 13);
+            volHint.setFillColor(d1GreenSubtle());
+            volHint.setPosition({volSliderX, volSliderY + 28.f});
+            target.draw(volHint);
+
+            // Divider inside panel
+            sf::RectangleShape midDiv({volSliderW, 1.f});
+            midDiv.setPosition({volSliderX, setPanelY + 178.f});
+            midDiv.setFillColor(sf::Color(0, 255, 65, 85));
+            target.draw(midDiv);
+
+            // 2) Fullscreen / Windowed Toggle
+            sf::Text fsLbl(menuFont, "DISPLAY MODE", 16);
+            fsLbl.setStyle(sf::Text::Bold);
+            fsLbl.setFillColor(sf::Color::White);
+            fsLbl.setPosition({fsBtnX, setPanelY + 200.f});
+            target.draw(fsLbl);
+
+            std::string fsText = settings.fullscreen
+                ? "Display Mode: FULLSCREEN  (Click for Windowed)"
+                : "Display Mode: WINDOWED 1280x800  (Click for Fullscreen)";
+            Renderer::drawButton(target, menuFont, fsText,
+                                 fsBtnX, fsBtnY, fsBtnW, fsBtnH,
+                                 Renderer::isInside(mx, my, fsBtnX, fsBtnY, fsBtnW, fsBtnH),
+                                 d1BtnFill(), d1Green(), 14);
+
+            sf::Text syncNote(bodyFont, "Settings saved automatically to vault_settings.json (shared with Launcher & D1).", 13);
+            syncNote.setFillColor(d1GreenSubtle());
+            syncNote.setPosition({fsBtnX, setPanelY + 322.f});
+            target.draw(syncNote);
+
+            // Return button (matching D1's Return to Main Menu button)
+            bool retHov = Renderer::isInside(mx, my, setRetX, setRetY, setRetW, setRetH);
+            Renderer::drawButton(target, menuFont, "Return to Main Menu [Esc]",
+                                 setRetX, setRetY, setRetW, setRetH,
+                                 retHov, d1BtnFill(), d1Green(), 15);
+        }
+
+        // =====================================================================
+        // 4. CAMPAIGN MAP (5 ACTS, 10 MISSIONS — D1 vault_door_bg + green chrome)
         // =====================================================================
         else if (currentScreen == SCREEN_CAMPAIGN_MAP) {
-            sf::Text hdr(font, "ESCAPE NETWORK // CAMPAIGN MAP (5 ACTS, 10 MISSIONS)", 24);
-            hdr.setFillColor(sf::Color(245, 195, 55));
-            hdr.setPosition({50.f, 26.f});
-            window.draw(hdr);
+            drawVaultMenuBg();
+            Renderer::drawScreenChrome(target, menuFont, W, H,
+                                       "CAMPAIGN MAP  |  5 ACTS, 10 MISSIONS",
+                                       "SELECT A MISSION TO DEPLOY",
+                                       false);
 
-            Renderer::drawButton(window, font, "Back to Menu [Esc]", 1050.f, 28.f, 190.f, 40.f,
-                                 Renderer::isInside(mx, my, 1050.f, 28.f, 190.f, 40.f));
+            Renderer::drawSplitTitle(target, menuFont, "ESCAPE ", "NETWORK", 26, 44.f, 26.f, false);
 
-            const char* actTitles[5] = {
-                "ACT 1: RECONNAISSANCE (Representations, BFS/DFS, Components, Cycles)",
-                "ACT 2: SHORTEST ESCAPE (Dijkstra & Bellman-Ford)",
-                "ACT 3: INFRASTRUCTURE MST (Kruskal + Union-Find & Prim)",
-                "ACT 4: COORDINATION (Topological Sort & Bipartite Two-Colouring)",
-                "ACT 5: BOTTLENECKS & FLOW (Bridges/Articulation & Edmonds-Karp)"
+            sf::Text mapSub(menuFont, "//  CAMPAIGN MAP", 18);
+            mapSub.setFillColor(d1Gold());
+            mapSub.setPosition({360.f, 32.f});
+            target.draw(mapSub);
+
+            Renderer::drawButton(target, menuFont, "Back to Menu [Esc]",
+                                 1010.f, 24.f, 220.f, 38.f,
+                                 Renderer::isInside(mx, my, 1010.f, 24.f, 220.f, 38.f),
+                                 d1BtnFill(), d1Green(), 13);
+
+            sf::RectangleShape topDiv({W - 88.f, 1.f});
+            topDiv.setPosition({44.f, 76.f});
+            topDiv.setFillColor(sf::Color(0, 255, 65, 130));
+            target.draw(topDiv);
+
+            const char* actHead[5] = { "ACT 1", "ACT 2", "ACT 3", "ACT 4", "ACT 5" };
+            const char* actTail[5] = {
+                " : RECONNAISSANCE  (Representations, BFS/DFS, Components, Cycles)",
+                " : SHORTEST ESCAPE  (Dijkstra & Bellman-Ford)",
+                " : INFRASTRUCTURE MST  (Kruskal + Union-Find & Prim)",
+                " : COORDINATION  (Topological Sort & Bipartite Two-Colouring)",
+                " : BOTTLENECKS & FLOW  (Bridges/Articulation & Edmonds-Karp)"
             };
 
             for (int a = 0; a < 5; ++a) {
-                float rowY = 120.f + static_cast<float>(a) * 124.f;
-                sf::Text actHdr(font, actTitles[a], 14);
-                actHdr.setFillColor(sf::Color(80, 185, 245));
-                actHdr.setPosition({50.f, rowY + 6.f});
-                window.draw(actHdr);
+                float rowY = 92.f + static_cast<float>(a) * 124.f;
+                float headW = Renderer::measureTextWidth(menuFont, actHead[a], 14, true);
+
+                sf::Text ah(menuFont, actHead[a], 14);
+                ah.setStyle(sf::Text::Bold);
+                ah.setFillColor(d1Green());
+                ah.setPosition({50.f, rowY + 4.f});
+                target.draw(ah);
+
+                sf::Text at(bodyFont, actTail[a], 14);
+                at.setFillColor(d1Gold());
+                at.setPosition({50.f + headW, rowY + 4.f});
+                target.draw(at);
 
                 for (int c = 0; c < 2; ++c) {
                     int idx = a * 2 + c;
                     const CampaignEntry& entry = campaign[idx];
                     float cardX = (c == 0) ? 50.f : 655.f;
-                    bool hov = Renderer::isInside(mx, my, cardX, rowY + 34.f, 575.f, 66.f);
+                    float cardY = rowY + 30.f;
+                    bool hov = Renderer::isInside(mx, my, cardX, cardY, 575.f, 66.f);
 
                     std::string badge = entry.completed
                         ? ("[" + std::to_string(entry.stars) + "/3 *]")
                         : "[READY]";
                     std::string label = std::string(entry.title) + "  -  " + entry.conceptText + "   " + badge;
 
-                    Renderer::drawButton(window, font, label, cardX, rowY + 34.f, 575.f, 66.f, hov,
-                                         entry.completed ? sf::Color(20, 56, 44) : sf::Color(22, 34, 56),
-                                         entry.completed ? sf::Color(75, 215, 130) : sf::Color(70, 130, 200), 14);
+                    Renderer::drawButton(target, bodyFont, label, cardX, cardY, 575.f, 66.f, hov,
+                                         entry.completed ? sf::Color(10, 44, 22, 236) : sf::Color(6, 16, 10, 230),
+                                         entry.completed ? d1Gold() : d1Green(), 14);
                 }
             }
         }
 
         // =====================================================================
-        // 4. LEVEL PLAY (Graph Canvas + StatePanel + Run/Step/Restart/Hint)
+        // 5. LEVEL PLAY (No vault_door_bg — graph canvas visible, D1 panel chrome)
         // =====================================================================
         else if (currentScreen == SCREEN_LEVEL_PLAY) {
-            sf::Text hdr(font, activeMeta.title + "  //  " + activeMeta.conceptText, 18);
-            if (hdr.getLocalBounds().size.x > 805.f) {
-                hdr.setCharacterSize(15);
+            unsigned int hdrSize = 17;
+            sf::Text hdr(menuFont, activeMeta.title + "  //  " + activeMeta.conceptText, hdrSize);
+            hdr.setStyle(sf::Text::Bold);
+            while (hdr.getLocalBounds().size.x > 795.f && hdrSize > 11) {
+                --hdrSize;
+                hdr.setCharacterSize(hdrSize);
             }
-            hdr.setFillColor(sf::Color(245, 195, 55));
-            hdr.setPosition({40.f, 24.f});
-            window.draw(hdr);
+            hdr.setFillColor(d1Gold());
+            hdr.setPosition({40.f, 22.f});
+            target.draw(hdr);
 
-            sf::Text obj(font, activeMeta.objective, 13);
-            obj.setFillColor(sf::Color(195, 210, 235));
-            obj.setPosition({40.f, 54.f});
-            window.draw(obj);
+            sf::Text obj(bodyFont, activeMeta.objective, 13);
+            obj.setFillColor(d1TextBody());
+            obj.setPosition({40.f, 52.f});
+            target.draw(obj);
 
-            Renderer::drawButton(window, font, "Hint [H]", 860.f, 22.f, 180.f, 38.f,
-                                 Renderer::isInside(mx, my, 860.f, 22.f, 180.f, 38.f));
-            Renderer::drawButton(window, font, "Campaign Map [Esc]", 1060.f, 22.f, 185.f, 38.f,
-                                 Renderer::isInside(mx, my, 1060.f, 22.f, 185.f, 38.f));
+            Renderer::drawButton(target, menuFont, "Hint [H]", 860.f, 22.f, 180.f, 38.f,
+                                 Renderer::isInside(mx, my, 860.f, 22.f, 180.f, 38.f),
+                                 d1BtnFill(), d1Gold(), 13);
+            Renderer::drawButton(target, menuFont, "Campaign Map [Esc]", 1060.f, 22.f, 185.f, 38.f,
+                                 Renderer::isInside(mx, my, 1060.f, 22.f, 185.f, 38.f),
+                                 d1BtnFill(), d1Green(), 12);
 
-            // Graph Canvas Panel
-            Renderer::drawPanel(window, 40.f, 110.f, 840.f, 520.f,
-                                sf::Color(16, 23, 38), sf::Color(60, 110, 175));
+            // Graph Canvas Panel (D1 dark/green chrome + corner accents)
+            Renderer::drawPanel(target, 40.f, 104.f, 840.f, 526.f,
+                                sf::Color(7, 15, 11, 245), sf::Color(0, 255, 65, 195), 1.5f, true, 12.f, 2.5f);
             int hovV = renderer.hitTestVertex(activeGraph, mx, my, 40.f, 110.f);
-            renderer.drawGraph(window, font, activeGraph, activeVisuals, 40.f, 110.f, hovV);
+            renderer.drawGraph(target, bodyFont, activeGraph, activeVisuals, 40.f, 110.f, hovV);
 
-            // State Panel (Right)
-            Renderer::drawPanel(window, 900.f, 110.f, 345.f, 520.f,
-                                sf::Color(18, 26, 44), sf::Color(80, 135, 205));
-            sf::Text spHdr(font, "ALGORITHM STATE PANEL", 15);
-            spHdr.setFillColor(sf::Color(80, 195, 245));
-            spHdr.setPosition({920.f, 128.f});
-            window.draw(spHdr);
+            // State Panel (Right — D1 dark/green chrome + corner accents)
+            Renderer::drawPanel(target, 900.f, 104.f, 345.f, 526.f,
+                                d1PanelFill(), sf::Color(0, 255, 65, 195), 1.5f, true, 12.f, 2.5f);
+            sf::Text spHdr(menuFont, "ALGORITHM STATE PANEL", 14);
+            spHdr.setStyle(sf::Text::Bold);
+            spHdr.setFillColor(d1Green());
+            spHdr.setPosition({920.f, 122.f});
+            target.draw(spHdr);
+
+            sf::RectangleShape spDiv({305.f, 1.f});
+            spDiv.setPosition({920.f, 148.f});
+            spDiv.setFillColor(sf::Color(0, 255, 65, 120));
+            target.draw(spDiv);
 
             std::string stats = "Algorithm: " + sim.algorithmName +
                                 "\nStep: " + std::to_string(sim.currentStep) + " / " + std::to_string(sim.stepCount) +
@@ -855,74 +1185,85 @@ int main() {
                     stats += std::to_string(nbrs[i].to);
                 }
             }
-            sf::Text spTxt(font, stats, 13);
-            spTxt.setFillColor(sf::Color(220, 230, 248));
-            spTxt.setPosition({920.f, 165.f});
-            spTxt.setLineSpacing(1.4f);
-            window.draw(spTxt);
+            sf::Text spTxt(bodyFont, stats, 13);
+            spTxt.setFillColor(d1TextBody());
+            spTxt.setPosition({920.f, 162.f});
+            spTxt.setLineSpacing(1.42f);
+            target.draw(spTxt);
 
-            // Bottom Status & Action Controls Bar
-            Renderer::drawPanel(window, 40.f, 650.f, 1205.f, 120.f,
-                                sf::Color(18, 25, 42), sf::Color(70, 95, 140));
-            sf::Text stTxt(font, statusText, 15);
-            stTxt.setFillColor(sf::Color(250, 215, 100));
+            // Bottom Status & Action Controls Bar (D1 dark/green chrome + corner accents)
+            Renderer::drawPanel(target, 40.f, 650.f, 1205.f, 120.f,
+                                d1PanelFill(), sf::Color(0, 255, 65, 180), 1.5f, true, 10.f, 2.5f);
+            sf::Text stTxt(bodyFont, statusText, 15);
+            stTxt.setFillColor(d1Gold());
             stTxt.setPosition({62.f, 672.f});
-            window.draw(stTxt);
+            target.draw(stTxt);
 
-            sf::Text ctTxt(font, "[R] Run  |  [Space/S] Step  |  [Backspace] Restart  |  [H] Hint  |  [Esc] Map", 13);
-            ctTxt.setFillColor(sf::Color(165, 185, 215));
+            sf::Text ctTxt(bodyFont, "[R] Run  |  [Space/S] Step  |  [Backspace] Restart  |  [H] Hint  |  [Esc] Map", 13);
+            ctTxt.setFillColor(d1GreenSubtle());
             ctTxt.setPosition({62.f, 722.f});
-            window.draw(ctTxt);
+            target.draw(ctTxt);
 
-            Renderer::drawButton(window, font, "Run [R]", 900.f, 668.f, 105.f, 42.f,
+            Renderer::drawButton(target, menuFont, "Run [R]", 900.f, 668.f, 105.f, 42.f,
                                  Renderer::isInside(mx, my, 900.f, 668.f, 105.f, 42.f),
-                                 sf::Color(24, 92, 54), sf::Color(75, 225, 130), 14);
+                                 sf::Color(10, 52, 22, 235), d1Green(), 12);
             std::string stepLabel = (sim.stepCount > 0 && sim.currentStep >= sim.stepCount) ? "Submit [S]" : "Step [S]";
-            Renderer::drawButton(window, font, stepLabel, 1018.f, 668.f, 105.f, 42.f,
+            Renderer::drawButton(target, menuFont, stepLabel, 1018.f, 668.f, 105.f, 42.f,
                                  Renderer::isInside(mx, my, 1018.f, 668.f, 105.f, 42.f),
-                                 sf::Color(28, 72, 118), sf::Color(80, 175, 250), 14);
-            Renderer::drawButton(window, font, "Restart", 1136.f, 668.f, 105.f, 42.f,
+                                 sf::Color(8, 34, 48, 235), sf::Color(56, 189, 248), 12);
+            Renderer::drawButton(target, menuFont, "Restart", 1136.f, 668.f, 105.f, 42.f,
                                  Renderer::isInside(mx, my, 1136.f, 668.f, 105.f, 42.f),
-                                 sf::Color(85, 40, 42), sf::Color(220, 95, 95), 14);
+                                 sf::Color(48, 14, 16, 235), d1Red(), 12);
             if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12) {
                 std::string modeLabel = level12DfsMode ? "Mode: DFS [T]" : "Mode: BFS [T]";
-                Renderer::drawButton(window, font, modeLabel, 900.f, 718.f, 223.f, 36.f,
+                Renderer::drawButton(target, menuFont, modeLabel, 900.f, 718.f, 223.f, 36.f,
                                      Renderer::isInside(mx, my, 900.f, 718.f, 223.f, 36.f),
-                                     sf::Color(35, 52, 84), sf::Color(115, 175, 245), 13);
+                                     d1BtnFill(), d1Green(), 12);
             }
         }
 
         // =====================================================================
-        // 5. RESULT VIEW (Success/Failure, Stars, Reference Answer, Explanation)
+        // 6. RESULT VIEW (D1 dark/green panel chrome + corner accents)
         // =====================================================================
         else if (currentScreen == SCREEN_RESULT) {
-            Renderer::drawPanel(window, 220.f, 110.f, 840.f, 540.f,
-                                sf::Color(16, 24, 42),
-                                sim.validOutcome ? sf::Color(75, 225, 130) : sf::Color(245, 85, 85), 2.5f);
+            Renderer::drawScreenChrome(target, menuFont, W, H,
+                                       "MISSION DEBRIEF",
+                                       "[R] RETRY  |  [ESC] CAMPAIGN MAP");
 
-            sf::Text rHdr(font, sim.validOutcome ? "MISSION ACCOMPLISHED" : "MISSION FAILED", 34);
-            rHdr.setFillColor(sim.validOutcome ? sf::Color(75, 225, 130) : sf::Color(245, 85, 85));
+            const sf::Color accent = sim.validOutcome ? d1Green() : d1Red();
+            Renderer::drawPanel(target, 210.f, 96.f, 860.f, 560.f,
+                                d1PanelFill(), accent, 2.f, true, 14.f, 3.f);
+
+            sf::Text rHdr(menuFont, sim.validOutcome ? "MISSION ACCOMPLISHED" : "MISSION FAILED", 32);
+            rHdr.setStyle(sf::Text::Bold);
+            rHdr.setFillColor(accent);
             auto rb = rHdr.getLocalBounds();
             rHdr.setOrigin({rb.position.x + rb.size.x * 0.5f, rb.position.y});
-            rHdr.setPosition({WIN_W * 0.5f, 145.f});
-            window.draw(rHdr);
+            rHdr.setPosition({W * 0.5f, 134.f});
+            target.draw(rHdr);
 
-            sf::Text mName(font, activeMeta.title + "  (" + sim.algorithmName + ")", 18);
-            mName.setFillColor(sf::Color(220, 230, 248));
+            sf::Text mName(menuFont, activeMeta.title + "  (" + sim.algorithmName + ")", 16);
+            mName.setFillColor(sf::Color::White);
             auto mb = mName.getLocalBounds();
             mName.setOrigin({mb.position.x + mb.size.x * 0.5f, mb.position.y});
-            mName.setPosition({WIN_W * 0.5f, 205.f});
-            window.draw(mName);
+            mName.setPosition({W * 0.5f, 192.f});
+            target.draw(mName);
 
             std::string starStr = "Stars Earned: ";
             for (int i = 0; i < 3; ++i) starStr += (i < sim.earnedStars) ? " * " : " . ";
             starStr += " (" + std::to_string(sim.earnedStars) + " / 3)";
-            sf::Text stAward(font, starStr, 26);
-            stAward.setFillColor(sf::Color(245, 205, 60));
+            sf::Text stAward(menuFont, starStr, 24);
+            stAward.setStyle(sf::Text::Bold);
+            stAward.setFillColor(d1Gold());
             auto sab = stAward.getLocalBounds();
             stAward.setOrigin({sab.position.x + sab.size.x * 0.5f, sab.position.y});
-            stAward.setPosition({WIN_W * 0.5f, 265.f});
-            window.draw(stAward);
+            stAward.setPosition({W * 0.5f, 248.f});
+            target.draw(stAward);
+
+            sf::RectangleShape rDiv({760.f, 1.f});
+            rDiv.setPosition({260.f, 302.f});
+            rDiv.setFillColor(sf::Color(accent.r, accent.g, accent.b, 130));
+            target.draw(rDiv);
 
             std::string details =
                 "Reference Answer:\n  " + sim.referenceSummary + "\n\n"
@@ -931,19 +1272,352 @@ int main() {
                 details += "\n\nMistakes: " + std::to_string(scoreManager.getMistakeCount()) +
                            "   |   Heat Budget: " + std::to_string(sim.heatCapacity);
             }
-            sf::Text detTxt(font, details, 16);
-            detTxt.setFillColor(sf::Color(215, 225, 242));
-            detTxt.setPosition({270.f, 340.f});
+            sf::Text detTxt(bodyFont, details, 16);
+            detTxt.setFillColor(d1TextBody());
+            detTxt.setPosition({260.f, 326.f});
             detTxt.setLineSpacing(1.45f);
-            window.draw(detTxt);
+            target.draw(detTxt);
 
-            Renderer::drawButton(window, font, "Retry Mission [R]", WIN_W * 0.5f - 230.f, 560.f, 210.f, 50.f,
-                                 Renderer::isInside(mx, my, WIN_W * 0.5f - 230.f, 560.f, 210.f, 50.f));
-            Renderer::drawButton(window, font, "Campaign Map [Esc]", WIN_W * 0.5f + 20.f, 560.f, 210.f, 50.f,
-                                 Renderer::isInside(mx, my, WIN_W * 0.5f + 20.f, 560.f, 210.f, 50.f),
-                                 sf::Color(24, 92, 54), sf::Color(75, 225, 130), 15);
+            Renderer::drawButton(target, menuFont, "Retry Mission [R]",
+                                 W * 0.5f - 235.f, 566.f, 215.f, 48.f,
+                                 Renderer::isInside(mx, my, W * 0.5f - 235.f, 566.f, 215.f, 48.f),
+                                 d1BtnFill(), d1Gold(), 14);
+            Renderer::drawButton(target, menuFont, "Campaign Map [Esc]",
+                                 W * 0.5f + 20.f, 566.f, 215.f, 48.f,
+                                 Renderer::isInside(mx, my, W * 0.5f + 20.f, 566.f, 215.f, 48.f),
+                                 sf::Color(10, 48, 22, 235), d1Green(), 14);
+        }
+    };
+
+    // =========================================================================
+    // HEADLESS CAPTURE MODES (--capture-evidence and/or --capture-menus <dir>)
+    // =========================================================================
+    if (headlessMode) {
+        sf::RenderTexture rt({WIN_W, WIN_H});
+        auto saveRt = [&](const std::filesystem::path& outPath) -> bool {
+            std::filesystem::create_directories(outPath.parent_path());
+            renderFrame(rt, -1.f, -1.f);
+            rt.display();
+            sf::Image img = rt.getTexture().copyToImage();
+            return img.saveToFile(outPath.string());
+        };
+
+        if (!captureMenusDir.empty()) {
+            std::filesystem::path dir(captureMenusDir);
+            currentScreen = SCREEN_MAIN_MENU;    saveRt(dir / "main_menu.png");
+            currentScreen = SCREEN_CAMPAIGN_MAP; saveRt(dir / "campaign_map.png");
+            currentScreen = SCREEN_INSTRUCTIONS; saveRt(dir / "instructions.png");
+            currentScreen = SCREEN_SETTINGS;     saveRt(dir / "settings.png");
+            std::cout << "Captured menu screenshots to " << dir.string() << "\n";
         }
 
+        if (captureEvidence) {
+            struct EvidenceJob {
+                int campaignIdx;
+                bool useDfs;
+                const char* relPrefix;
+            };
+            const EvidenceJob jobs[10] = {
+                { 1, false, "escape_network/report/act1/bfs" },
+                { 1, true,  "escape_network/report/act1/dfs" },
+                { 2, false, "escape_network/report/act2/dijkstra" },
+                { 3, false, "escape_network/report/act2/bellman_ford" },
+                { 4, false, "escape_network/report/act3_1/kruskal" },
+                { 5, false, "escape_network/report/act3_2/prim" },
+                { 6, false, "escape_network/report/act4/kahn" },
+                { 7, false, "escape_network/report/act4/bipartite" },
+                { 8, false, "escape_network/report/act5/bridges_ap" },
+                { 9, false, "escape_network/report/act5/edmonds_karp" }
+            };
+
+            int savedCount = 0;
+            for (int j = 0; j < 10; ++j) {
+                level12DfsMode = jobs[j].useDfs;
+                if (!openMission(jobs[j].campaignIdx)) {
+                    std::cerr << "Failed to open mission for " << jobs[j].relPrefix << "\n";
+                    return 1;
+                }
+                const std::string base = (paths.repoRoot / jobs[j].relPrefix).string();
+
+                // (a) initial
+                if (saveRt(base + "_a_initial.png")) ++savedCount;
+
+                // (b) intermediate
+                int midSteps = (sim.stepCount > 1) ? (sim.stepCount / 2) : 1;
+                for (int s = 0; s < midSteps && sim.currentStep < sim.stepCount; ++s) {
+                    stepSimulation();
+                }
+                if (saveRt(base + "_b_intermediate.png")) ++savedCount;
+
+                // (c) final (on SCREEN_LEVEL_PLAY at last step)
+                while (sim.currentStep < sim.stepCount) {
+                    stepSimulation();
+                }
+                currentScreen = SCREEN_LEVEL_PLAY;
+                if (saveRt(base + "_c_final.png")) ++savedCount;
+
+                // (d) validation (on SCREEN_RESULT)
+                runToCompletion();
+                if (saveRt(base + "_d_validation.png")) ++savedCount;
+            }
+            std::cout << "Captured " << savedCount << "/40 evidence screenshots.\n";
+            if (savedCount != 40) return 1;
+        }
+        return 0;
+    }
+
+    // =========================================================================
+    // INTERACTIVE WINDOW LOOP
+    // =========================================================================
+    sf::RenderWindow window;
+    auto configureWindow = [&](bool fullscreen) {
+        if (fullscreen) {
+            window.create(sf::VideoMode::getDesktopMode(), "Vault Heist: The Escape Network", sf::State::Fullscreen);
+        } else {
+            window.create(sf::VideoMode({WIN_W, WIN_H}), "Vault Heist: The Escape Network", sf::State::Windowed);
+        }
+        window.setFramerateLimit(60);
+        sf::View logicalView(sf::FloatRect({0.f, 0.f}, {static_cast<float>(WIN_W), static_cast<float>(WIN_H)}));
+        window.setView(logicalView);
+    };
+    configureWindow(settings.fullscreen);
+
+    bool draggingVolume = false;
+    int lastHoverId = -1;
+    int lastHoverScreen = currentScreen;
+
+    auto updateVolumeFromX = [&](float x) {
+        float t = clampFloat((x - volSliderX) / volSliderW, 0.f, 1.f);
+        int newVol = clampInt(static_cast<int>(t * 100.f + 0.5f), 0, 100);
+        if (newVol != settings.volume) {
+            settings.volume = newVol;
+            applyAudioVolume(settings.volume);
+            saveAppSettings(paths.settingsFile, settings);
+        }
+    };
+
+    while (window.isOpen()) {
+        sf::Vector2f mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
+        float mx = mousePos.x;
+        float my = mousePos.y;
+
+        if (draggingVolume && currentScreen == SCREEN_SETTINGS) {
+            updateVolumeFromX(mx);
+        }
+
+        while (const std::optional event = window.pollEvent()) {
+            if (event->is<sf::Event::Closed>()) {
+                window.close();
+            }
+
+            if (const auto* mr = event->getIf<sf::Event::MouseButtonReleased>()) {
+                if (mr->button == sf::Mouse::Button::Left) {
+                    draggingVolume = false;
+                }
+            }
+
+            if (const auto* kp = event->getIf<sf::Event::KeyPressed>()) {
+                if (kp->code == sf::Keyboard::Key::Escape) {
+                    draggingVolume = false;
+                    if (currentScreen == SCREEN_LEVEL_PLAY || currentScreen == SCREEN_RESULT) {
+                        playSfx(escSnd);
+                        currentScreen = SCREEN_CAMPAIGN_MAP;
+                    } else if (currentScreen == SCREEN_CAMPAIGN_MAP ||
+                               currentScreen == SCREEN_INSTRUCTIONS ||
+                               currentScreen == SCREEN_SETTINGS) {
+                        playSfx(escSnd);
+                        currentScreen = SCREEN_MAIN_MENU;
+                    } else {
+                        window.close();
+                    }
+                } else if (currentScreen == SCREEN_SETTINGS) {
+                    if (kp->code == sf::Keyboard::Key::Left) {
+                        settings.volume = clampInt(settings.volume - 5, 0, 100);
+                        applyAudioVolume(settings.volume);
+                        saveAppSettings(paths.settingsFile, settings);
+                    } else if (kp->code == sf::Keyboard::Key::Right) {
+                        settings.volume = clampInt(settings.volume + 5, 0, 100);
+                        applyAudioVolume(settings.volume);
+                        saveAppSettings(paths.settingsFile, settings);
+                    }
+                } else if (currentScreen == SCREEN_LEVEL_PLAY) {
+                    if (kp->code == sf::Keyboard::Key::R) runToCompletion();
+                    else if (kp->code == sf::Keyboard::Key::Space || kp->code == sf::Keyboard::Key::S) {
+                        playSfx(campaignClickSnd);
+                        stepSimulation();
+                    } else if (kp->code == sf::Keyboard::Key::Backspace) {
+                        openMission(activeCampaignIdx);
+                    } else if (kp->code == sf::Keyboard::Key::T && activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12) {
+                        level12DfsMode = !level12DfsMode;
+                        openMission(activeCampaignIdx);
+                    } else if (kp->code == sf::Keyboard::Key::H && !activeMeta.hints.empty()) {
+                        playSfx(campaignClickSnd);
+                        statusText = "Hint: " + activeMeta.hints[hintIdx % activeMeta.hints.size()];
+                        hintIdx++;
+                    }
+                } else if (currentScreen == SCREEN_RESULT) {
+                    if (kp->code == sf::Keyboard::Key::R) openMission(activeCampaignIdx);
+                }
+            }
+
+            if (const auto* mc = event->getIf<sf::Event::MouseButtonPressed>()) {
+                if (mc->button != sf::Mouse::Button::Left) continue;
+                sf::Vector2f clickPos = window.mapPixelToCoords(mc->position);
+                float cx = clickPos.x;
+                float cy = clickPos.y;
+
+                if (currentScreen == SCREEN_MAIN_MENU) {
+                    if (Renderer::isInside(cx, cy, menuBtnX, menuBtnY[0], menuBtnW, menuBtnH)) {
+                        playSfx(menuClickSnd);
+                        currentScreen = SCREEN_CAMPAIGN_MAP;
+                    } else if (Renderer::isInside(cx, cy, menuBtnX, menuBtnY[1], menuBtnW, menuBtnH)) {
+                        playSfx(menuClickSnd);
+                        currentScreen = SCREEN_INSTRUCTIONS;
+                    } else if (Renderer::isInside(cx, cy, menuBtnX, menuBtnY[2], menuBtnW, menuBtnH)) {
+                        playSfx(menuClickSnd);
+                        currentScreen = SCREEN_SETTINGS;
+                    } else if (Renderer::isInside(cx, cy, menuBtnX, menuBtnY[3], menuBtnW, menuBtnH)) {
+                        playSfx(escSnd);
+                        window.close();
+                    }
+                } else if (currentScreen == SCREEN_INSTRUCTIONS) {
+                    if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f - 150.f, 650.f, 300.f, 48.f)) {
+                        playSfx(escSnd);
+                        currentScreen = SCREEN_MAIN_MENU;
+                    }
+                } else if (currentScreen == SCREEN_SETTINGS) {
+                    if (Renderer::isInside(cx, cy, volSliderX - 12.f, volSliderY - 14.f, volSliderW + 24.f, volSliderH + 28.f)) {
+                        draggingVolume = true;
+                        updateVolumeFromX(cx);
+                    } else if (Renderer::isInside(cx, cy, fsBtnX, fsBtnY, fsBtnW, fsBtnH)) {
+                        settings.fullscreen = !settings.fullscreen;
+                        saveAppSettings(paths.settingsFile, settings);
+                        configureWindow(settings.fullscreen);
+                        playSfx(menuClickSnd);
+                    } else if (Renderer::isInside(cx, cy, setRetX, setRetY, setRetW, setRetH)) {
+                        playSfx(escSnd);
+                        currentScreen = SCREEN_MAIN_MENU;
+                    }
+                } else if (currentScreen == SCREEN_CAMPAIGN_MAP) {
+                    if (Renderer::isInside(cx, cy, 1010.f, 24.f, 220.f, 38.f)) {
+                        playSfx(escSnd);
+                        currentScreen = SCREEN_MAIN_MENU;
+                    }
+                    for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
+                        int actIdx = i / 2;
+                        int colIdx = i % 2;
+                        float rowY = 92.f + static_cast<float>(actIdx) * 124.f;
+                        float cardX = (colIdx == 0) ? 50.f : 655.f;
+                        if (Renderer::isInside(cx, cy, cardX, rowY + 30.f, 575.f, 66.f)) {
+                            openMission(i);
+                            break;
+                        }
+                    }
+                } else if (currentScreen == SCREEN_LEVEL_PLAY) {
+                    if (Renderer::isInside(cx, cy, 1060.f, 22.f, 185.f, 38.f)) {
+                        playSfx(escSnd);
+                        currentScreen = SCREEN_CAMPAIGN_MAP;
+                    } else if (Renderer::isInside(cx, cy, 900.f, 668.f, 105.f, 42.f)) {
+                        runToCompletion();
+                    } else if (Renderer::isInside(cx, cy, 1018.f, 668.f, 105.f, 42.f)) {
+                        playSfx(campaignClickSnd);
+                        stepSimulation();
+                    } else if (Renderer::isInside(cx, cy, 1136.f, 668.f, 105.f, 42.f)) {
+                        openMission(activeCampaignIdx);
+                    } else if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12 &&
+                               Renderer::isInside(cx, cy, 900.f, 718.f, 223.f, 36.f)) {
+                        level12DfsMode = !level12DfsMode;
+                        openMission(activeCampaignIdx);
+                    } else if (Renderer::isInside(cx, cy, 860.f, 22.f, 180.f, 38.f) && !activeMeta.hints.empty()) {
+                        playSfx(campaignClickSnd);
+                        statusText = "Hint: " + activeMeta.hints[hintIdx % activeMeta.hints.size()];
+                        hintIdx++;
+                    } else {
+                        int hitV = renderer.hitTestVertex(activeGraph, cx, cy, 40.f, 110.f);
+                        if (hitV >= 0) {
+                            playSfx(campaignClickSnd);
+                            selectedVertexId = hitV;
+                            activeVisuals.resizeFor(activeGraph);
+                            if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                                activeVisuals.vertexStates[hitV] = VS_CURRENT;
+                            }
+                            const Vertex* vPtr = activeGraph.getVertex(hitV);
+                            const auto& nbrs = activeGraph.getNeighbors(hitV);
+                            statusText = "Inspected [" + std::to_string(hitV) + "] " +
+                                         (vPtr ? vPtr->label : "") +
+                                         " | Degree/Neighbors: " + std::to_string(nbrs.size());
+                        }
+                    }
+                } else if (currentScreen == SCREEN_RESULT) {
+                    if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f - 235.f, 566.f, 215.f, 48.f)) {
+                        openMission(activeCampaignIdx);
+                    } else if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f + 20.f, 566.f, 215.f, 48.f)) {
+                        playSfx(escSnd);
+                        currentScreen = SCREEN_CAMPAIGN_MAP;
+                    }
+                }
+            }
+        }
+
+        // Hover SFX tracking (exact same behavior as D1 menus)
+        int curHoverId = -1;
+        if (currentScreen == SCREEN_MAIN_MENU) {
+            for (int i = 0; i < 4; ++i) {
+                if (Renderer::isInside(mx, my, menuBtnX, menuBtnY[i], menuBtnW, menuBtnH)) {
+                    curHoverId = i;
+                    break;
+                }
+            }
+        } else if (currentScreen == SCREEN_INSTRUCTIONS) {
+            if (Renderer::isInside(mx, my, static_cast<float>(WIN_W) * 0.5f - 150.f, 650.f, 300.f, 48.f)) {
+                curHoverId = 0;
+            }
+        } else if (currentScreen == SCREEN_SETTINGS) {
+            if (Renderer::isInside(mx, my, fsBtnX, fsBtnY, fsBtnW, fsBtnH)) curHoverId = 0;
+            else if (Renderer::isInside(mx, my, setRetX, setRetY, setRetW, setRetH)) curHoverId = 1;
+        } else if (currentScreen == SCREEN_CAMPAIGN_MAP) {
+            if (Renderer::isInside(mx, my, 1010.f, 24.f, 220.f, 38.f)) {
+                curHoverId = 100;
+            } else {
+                for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
+                    int actIdx = i / 2;
+                    int colIdx = i % 2;
+                    float rowY = 92.f + static_cast<float>(actIdx) * 124.f;
+                    float cardX = (colIdx == 0) ? 50.f : 655.f;
+                    if (Renderer::isInside(mx, my, cardX, rowY + 30.f, 575.f, 66.f)) {
+                        curHoverId = i;
+                        break;
+                    }
+                }
+            }
+        } else if (currentScreen == SCREEN_LEVEL_PLAY) {
+            if (Renderer::isInside(mx, my, 860.f, 22.f, 180.f, 38.f)) curHoverId = 0;
+            else if (Renderer::isInside(mx, my, 1060.f, 22.f, 185.f, 38.f)) curHoverId = 1;
+            else if (Renderer::isInside(mx, my, 900.f, 668.f, 105.f, 42.f)) curHoverId = 2;
+            else if (Renderer::isInside(mx, my, 1018.f, 668.f, 105.f, 42.f)) curHoverId = 3;
+            else if (Renderer::isInside(mx, my, 1136.f, 668.f, 105.f, 42.f)) curHoverId = 4;
+            else if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12 &&
+                     Renderer::isInside(mx, my, 900.f, 718.f, 223.f, 36.f)) curHoverId = 5;
+        } else if (currentScreen == SCREEN_RESULT) {
+            if (Renderer::isInside(mx, my, static_cast<float>(WIN_W) * 0.5f - 235.f, 566.f, 215.f, 48.f)) curHoverId = 0;
+            else if (Renderer::isInside(mx, my, static_cast<float>(WIN_W) * 0.5f + 20.f, 566.f, 215.f, 48.f)) curHoverId = 1;
+        }
+
+        if (currentScreen != lastHoverScreen) {
+            lastHoverScreen = currentScreen;
+            lastHoverId = curHoverId;
+        } else if (curHoverId != lastHoverId) {
+            if (curHoverId != -1) {
+                if (currentScreen == SCREEN_CAMPAIGN_MAP || currentScreen == SCREEN_LEVEL_PLAY) {
+                    playSfx(campaignClickSnd);
+                } else {
+                    playSfx(menuClickSnd);
+                }
+            }
+            lastHoverId = curHoverId;
+        }
+
+        renderFrame(window, mx, my);
         window.display();
     }
 

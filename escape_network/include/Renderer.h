@@ -14,6 +14,17 @@ static const int VS_VISITED   = 3; // Muted teal/blue
 static const int VS_ACCEPTED  = 4; // Green + [OK] / thick outline
 static const int VS_REJECTED  = 5; // Red + [X] / warning outline
 
+// D1 (Vault_Heist) shared palette helpers (functions, not global variables)
+static inline sf::Color d1Green()       { return sf::Color(0, 255, 65); }
+static inline sf::Color d1GreenDim()    { return sf::Color(74, 122, 74); }
+static inline sf::Color d1GreenSubtle() { return sf::Color(120, 195, 120); }
+static inline sf::Color d1Gold()        { return sf::Color(255, 210, 40); }
+static inline sf::Color d1PanelFill()   { return sf::Color(6, 14, 10, 228); }
+static inline sf::Color d1BtnFill()     { return sf::Color(5, 16, 9, 225); }
+static inline sf::Color d1BtnHovFill()  { return sf::Color(10, 38, 18, 240); }
+static inline sf::Color d1TextBody()    { return sf::Color(218, 238, 224); }
+static inline sf::Color d1Red()         { return sf::Color(245, 85, 85); }
+
 struct GraphVisuals {
     int* vertexStates;
     int* edgeStates;
@@ -67,7 +78,7 @@ public:
     Renderer() = default;
 
     // Draws the graph inside a canvas offset (canvasX, canvasY)
-    void drawGraph(sf::RenderWindow& window,
+    void drawGraph(sf::RenderTarget& target,
                    const sf::Font& font,
                    const Graph& graph,
                    const GraphVisuals& visuals,
@@ -83,19 +94,53 @@ public:
                       float canvasY,
                       float radius = 24.f) const;
 
-    // Reusable UI helpers
-    static void drawPanel(sf::RenderWindow& window,
-                          float x, float y, float w, float h,
-                          sf::Color fill, sf::Color outline, float thickness = 2.f);
+    // D1-matching corner accent brackets (exact 8-rect pattern from Vault_Heist run_render.inc)
+    static void drawCornerAccents(sf::RenderTarget& target,
+                                  float x, float y, float w, float h,
+                                  sf::Color color = sf::Color(0, 255, 65),
+                                  float len = 14.f, float thk = 3.f);
 
-    static void drawButton(sf::RenderWindow& window,
+    // Reusable UI helpers (matching Vault_Heist dark/green panel chrome)
+    static void drawPanel(sf::RenderTarget& target,
+                          float x, float y, float w, float h,
+                          sf::Color fill = sf::Color(6, 14, 10, 228),
+                          sf::Color outline = sf::Color(0, 255, 65),
+                          float thickness = 1.5f,
+                          bool cornerAccents = true,
+                          float accentLen = 14.f,
+                          float accentThk = 3.f);
+
+    static void drawButton(sf::RenderTarget& target,
                            const sf::Font& font,
                            const std::string& label,
                            float x, float y, float w, float h,
                            bool hovered,
-                           sf::Color fill = sf::Color(30, 48, 76),
-                           sf::Color outline = sf::Color(80, 145, 220),
-                           unsigned int charSize = 15);
+                           sf::Color fill = sf::Color(5, 16, 9, 225),
+                           sf::Color outline = sf::Color(0, 255, 65),
+                           unsigned int charSize = 15,
+                           bool cornerAccents = true);
+
+    // D1-matching outer green border, top-right SECURE SYSTEM badge, and bottom status bar
+    static void drawScreenChrome(sf::RenderTarget& target,
+                                 const sf::Font& menuFont,
+                                 float w, float h,
+                                 const std::string& footerLeft = "ESCAPE NETWORK  |  v1.0.0",
+                                 const std::string& footerRight = "",
+                                 bool showTopRightBadge = true);
+
+    // D1-matching split-color title ("GREEN " + "WHITE")
+    static void drawSplitTitle(sf::RenderTarget& target,
+                               const sf::Font& menuFont,
+                               const std::string& greenPart,
+                               const std::string& whitePart,
+                               unsigned int charSize,
+                               float x, float y,
+                               bool centered = false);
+
+    static float measureTextWidth(const sf::Font& font,
+                                  const std::string& str,
+                                  unsigned int charSize,
+                                  bool bold = false);
 
     static bool isInside(float mx, float my, float x, float y, float w, float h);
 

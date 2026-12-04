@@ -15,6 +15,12 @@ std::string formatNum(double val) {
     }
     return oss.str();
 }
+
+static inline std::uint8_t clampByte(int v) {
+    if (v < 0) return 0;
+    if (v > 255) return 255;
+    return static_cast<std::uint8_t>(v);
+}
 } // namespace
 
 sf::Color Renderer::vertexFillColor(int state) {
@@ -22,34 +28,34 @@ sf::Color Renderer::vertexFillColor(int state) {
         case VS_CURRENT:  return sf::Color(115, 86, 20);
         case VS_FRONTIER: return sf::Color(28, 66, 120);
         case VS_VISITED:  return sf::Color(22, 84, 92);
-        case VS_ACCEPTED: return sf::Color(24, 92, 54);
+        case VS_ACCEPTED: return sf::Color(14, 78, 36);
         case VS_REJECTED: return sf::Color(110, 32, 36);
         case VS_UNVISITED:
-        default:          return sf::Color(44, 52, 66);
+        default:          return sf::Color(32, 42, 46);
     }
 }
 
 sf::Color Renderer::vertexOutlineColor(int state) {
     switch (state) {
-        case VS_CURRENT:  return sf::Color(250, 205, 60);
+        case VS_CURRENT:  return sf::Color(255, 210, 40);
         case VS_FRONTIER: return sf::Color(80, 175, 250);
         case VS_VISITED:  return sf::Color(70, 195, 200);
-        case VS_ACCEPTED: return sf::Color(75, 225, 130);
+        case VS_ACCEPTED: return sf::Color(0, 255, 65);
         case VS_REJECTED: return sf::Color(245, 85, 85);
         case VS_UNVISITED:
-        default:          return sf::Color(135, 145, 165);
+        default:          return sf::Color(135, 155, 150);
     }
 }
 
 sf::Color Renderer::edgeColor(int state) {
     switch (state) {
-        case VS_CURRENT:  return sf::Color(250, 205, 60);
+        case VS_CURRENT:  return sf::Color(255, 210, 40);
         case VS_FRONTIER: return sf::Color(80, 175, 250);
         case VS_VISITED:  return sf::Color(70, 180, 190);
-        case VS_ACCEPTED: return sf::Color(75, 225, 130);
+        case VS_ACCEPTED: return sf::Color(0, 255, 65);
         case VS_REJECTED: return sf::Color(245, 85, 85);
         case VS_UNVISITED:
-        default:          return sf::Color(110, 120, 140);
+        default:          return sf::Color(100, 125, 118);
     }
 }
 
@@ -65,7 +71,7 @@ std::string Renderer::stateTag(int state) {
     }
 }
 
-void Renderer::drawGraph(sf::RenderWindow& window,
+void Renderer::drawGraph(sf::RenderTarget& target,
                          const sf::Font& font,
                          const Graph& graph,
                          const GraphVisuals& visuals,
@@ -107,7 +113,7 @@ void Renderer::drawGraph(sf::RenderWindow& window,
         lineRect.setPosition({x1, y1});
         lineRect.setRotation(sf::radians(std::atan2(dy, dx)));
         lineRect.setFillColor(col);
-        window.draw(lineRect);
+        target.draw(lineRect);
 
         // Directed arrowhead at target perimeter
         if (e.directed) {
@@ -123,7 +129,7 @@ void Renderer::drawGraph(sf::RenderWindow& window,
             arrow.setPoint(1, {backX + px, backY + py});
             arrow.setPoint(2, {backX - px, backY - py});
             arrow.setFillColor(col);
-            window.draw(arrow);
+            target.draw(arrow);
         }
 
         // Edge label (capacity if > 0, else weight; include state tag as secondary cue)
@@ -143,17 +149,17 @@ void Renderer::drawGraph(sf::RenderWindow& window,
         sf::RectangleShape pill({static_cast<float>(lbl.size()) * 7.5f + 10.f, 18.f});
         pill.setOrigin({pill.getSize().x * 0.5f, pill.getSize().y * 0.5f});
         pill.setPosition({midX, midY});
-        pill.setFillColor(sf::Color(16, 22, 36, 225));
+        pill.setFillColor(sf::Color(6, 14, 10, 235));
         pill.setOutlineThickness(1.f);
         pill.setOutlineColor(col);
-        window.draw(pill);
+        target.draw(pill);
 
         sf::Text wtText(font, lbl, 11);
-        wtText.setFillColor(sf::Color(235, 242, 255));
+        wtText.setFillColor(sf::Color(235, 248, 240));
         auto wb = wtText.getLocalBounds();
         wtText.setOrigin({wb.position.x + wb.size.x * 0.5f, wb.position.y + wb.size.y * 0.5f});
         wtText.setPosition({midX, midY});
-        window.draw(wtText);
+        target.draw(wtText);
     }
 
     // 2. Draw Vertices
@@ -174,7 +180,7 @@ void Renderer::drawGraph(sf::RenderWindow& window,
             halo.setFillColor(sf::Color::Transparent);
             halo.setOutlineThickness(2.f);
             halo.setOutlineColor(hovered ? sf::Color(255, 255, 255, 180) : vertexOutlineColor(st));
-            window.draw(halo);
+            target.draw(halo);
         }
 
         sf::CircleShape circle(nodeRadius);
@@ -183,7 +189,7 @@ void Renderer::drawGraph(sf::RenderWindow& window,
         circle.setFillColor(vertexFillColor(st));
         circle.setOutlineThickness((st == VS_UNVISITED) ? 2.f : 3.2f);
         circle.setOutlineColor(vertexOutlineColor(st));
-        window.draw(circle);
+        target.draw(circle);
 
         // Vertex ID inside circle
         sf::Text idTxt(font, std::to_string(v.id), 15);
@@ -191,15 +197,15 @@ void Renderer::drawGraph(sf::RenderWindow& window,
         auto ib = idTxt.getLocalBounds();
         idTxt.setOrigin({ib.position.x + ib.size.x * 0.5f, ib.position.y + ib.size.y * 0.5f});
         idTxt.setPosition({vx, vy});
-        window.draw(idTxt);
+        target.draw(idTxt);
 
         // Vertex label below circle
         sf::Text lblTxt(font, v.label, 12);
-        lblTxt.setFillColor(sf::Color(215, 225, 242));
+        lblTxt.setFillColor(sf::Color(218, 238, 224));
         auto lb = lblTxt.getLocalBounds();
         lblTxt.setOrigin({lb.position.x + lb.size.x * 0.5f, lb.position.y});
         lblTxt.setPosition({vx, vy + nodeRadius + 6.f});
-        window.draw(lblTxt);
+        target.draw(lblTxt);
 
         // Non-colour secondary symbol badge on top-right
         std::string tag = stateTag(st);
@@ -208,14 +214,14 @@ void Renderer::drawGraph(sf::RenderWindow& window,
             badge.setOrigin({9.f, 9.f});
             badge.setPosition({vx + nodeRadius - 2.f, vy - nodeRadius + 2.f});
             badge.setFillColor(vertexOutlineColor(st));
-            window.draw(badge);
+            target.draw(badge);
 
             sf::Text tagTxt(font, tag, 9);
-            tagTxt.setFillColor(sf::Color(10, 15, 25));
+            tagTxt.setFillColor(sf::Color(6, 14, 10));
             auto tb = tagTxt.getLocalBounds();
             tagTxt.setOrigin({tb.position.x + tb.size.x * 0.5f, tb.position.y + tb.size.y * 0.5f});
             tagTxt.setPosition({vx + nodeRadius - 2.f, vy - nodeRadius + 2.f});
-            window.draw(tagTxt);
+            target.draw(tagTxt);
         }
     }
 }
@@ -239,38 +245,175 @@ int Renderer::hitTestVertex(const Graph& graph,
     return -1;
 }
 
-void Renderer::drawPanel(sf::RenderWindow& window,
+void Renderer::drawCornerAccents(sf::RenderTarget& target,
+                                 float x, float y, float w, float h,
+                                 sf::Color color, float len, float thk) {
+    sf::RectangleShape c1({len, thk}); c1.setPosition({x - 1.f, y - 1.f}); c1.setFillColor(color); target.draw(c1);
+    sf::RectangleShape c2({thk, len}); c2.setPosition({x - 1.f, y - 1.f}); c2.setFillColor(color); target.draw(c2);
+    sf::RectangleShape c3({len, thk}); c3.setPosition({x + w - len + 1.f, y - 1.f}); c3.setFillColor(color); target.draw(c3);
+    sf::RectangleShape c4({thk, len}); c4.setPosition({x + w - thk + 1.f, y - 1.f}); c4.setFillColor(color); target.draw(c4);
+    sf::RectangleShape c5({len, thk}); c5.setPosition({x - 1.f, y + h - thk + 1.f}); c5.setFillColor(color); target.draw(c5);
+    sf::RectangleShape c6({thk, len}); c6.setPosition({x - 1.f, y + h - len + 1.f}); c6.setFillColor(color); target.draw(c6);
+    sf::RectangleShape c7({len, thk}); c7.setPosition({x + w - len + 1.f, y + h - thk + 1.f}); c7.setFillColor(color); target.draw(c7);
+    sf::RectangleShape c8({thk, len}); c8.setPosition({x + w - thk + 1.f, y + h - len + 1.f}); c8.setFillColor(color); target.draw(c8);
+}
+
+void Renderer::drawPanel(sf::RenderTarget& target,
                          float x, float y, float w, float h,
-                         sf::Color fill, sf::Color outline, float thickness) {
+                         sf::Color fill, sf::Color outline, float thickness,
+                         bool cornerAccents, float accentLen, float accentThk) {
     sf::RectangleShape rect({w, h});
     rect.setPosition({x, y});
     rect.setFillColor(fill);
     rect.setOutlineThickness(thickness);
     rect.setOutlineColor(outline);
-    window.draw(rect);
+    target.draw(rect);
+
+    if (cornerAccents) {
+        drawCornerAccents(target, x, y, w, h, outline, accentLen, accentThk);
+    }
 }
 
-void Renderer::drawButton(sf::RenderWindow& window,
+void Renderer::drawButton(sf::RenderTarget& target,
                           const sf::Font& font,
                           const std::string& label,
                           float x, float y, float w, float h,
                           bool hovered,
                           sf::Color fill,
                           sf::Color outline,
-                          unsigned int charSize) {
+                          unsigned int charSize,
+                          bool cornerAccents) {
+    sf::Color drawFill = fill;
+    if (hovered) {
+        drawFill = sf::Color(
+            clampByte(static_cast<int>(fill.r) + 12),
+            clampByte(static_cast<int>(fill.g) + 26),
+            clampByte(static_cast<int>(fill.b) + 12),
+            clampByte(static_cast<int>(fill.a) + 15)
+        );
+    }
+
+    sf::Color drawOutline = hovered
+        ? outline
+        : sf::Color(outline.r, outline.g, outline.b, 175);
+
     sf::RectangleShape rect({w, h});
     rect.setPosition({x, y});
-    rect.setFillColor(hovered ? sf::Color(fill.r + 18, fill.g + 22, fill.b + 30) : fill);
-    rect.setOutlineThickness(hovered ? 2.6f : 1.8f);
-    rect.setOutlineColor(hovered ? sf::Color(250, 205, 60) : outline);
-    window.draw(rect);
+    rect.setFillColor(drawFill);
+    rect.setOutlineThickness(hovered ? 2.f : 1.5f);
+    rect.setOutlineColor(drawOutline);
+    target.draw(rect);
+
+    if (cornerAccents) {
+        float cLen = (h < 44.f) ? 7.f : 10.f;
+        float cThk = (h < 44.f) ? 2.f : 2.5f;
+        drawCornerAccents(target, x, y, w, h, hovered ? outline : drawOutline, cLen, cThk);
+    }
 
     sf::Text txt(font, label, charSize);
-    txt.setFillColor(sf::Color::White);
+    if (hovered) txt.setStyle(sf::Text::Bold);
+    txt.setFillColor(hovered ? outline : sf::Color(228, 245, 232));
     auto b = txt.getLocalBounds();
     txt.setOrigin({b.position.x + b.size.x * 0.5f, b.position.y + b.size.y * 0.5f});
     txt.setPosition({x + w * 0.5f, y + h * 0.5f});
-    window.draw(txt);
+    target.draw(txt);
+}
+
+float Renderer::measureTextWidth(const sf::Font& font,
+                                 const std::string& str,
+                                 unsigned int charSize,
+                                 bool bold) {
+    sf::Text t(font, str, charSize);
+    if (bold) t.setStyle(sf::Text::Bold);
+    auto b = t.getLocalBounds();
+    return b.position.x + b.size.x;
+}
+
+void Renderer::drawSplitTitle(sf::RenderTarget& target,
+                              const sf::Font& menuFont,
+                              const std::string& greenPart,
+                              const std::string& whitePart,
+                              unsigned int charSize,
+                              float x, float y,
+                              bool centered) {
+    float w1 = measureTextWidth(menuFont, greenPart, charSize, true);
+    float w2 = measureTextWidth(menuFont, whitePart, charSize, true);
+    float startX = centered ? (x - (w1 + w2) * 0.5f) : x;
+
+    sf::Text t1(menuFont, greenPart, charSize);
+    t1.setStyle(sf::Text::Bold);
+    t1.setFillColor(d1Green());
+    t1.setPosition({startX, y});
+    target.draw(t1);
+
+    sf::Text t2(menuFont, whitePart, charSize);
+    t2.setStyle(sf::Text::Bold);
+    t2.setFillColor(sf::Color::White);
+    t2.setPosition({startX + w1, y});
+    target.draw(t2);
+}
+
+void Renderer::drawScreenChrome(sf::RenderTarget& target,
+                                const sf::Font& menuFont,
+                                float w, float h,
+                                const std::string& footerLeft,
+                                const std::string& footerRight,
+                                bool showTopRightBadge) {
+    const sf::Color bright = d1Green();
+
+    // Outer thin green frame
+    sf::RectangleShape screenBorder({w - 32.f, h - 32.f});
+    screenBorder.setPosition({16.f, 16.f});
+    screenBorder.setFillColor(sf::Color::Transparent);
+    screenBorder.setOutlineColor(sf::Color(bright.r, bright.g, bright.b, 110));
+    screenBorder.setOutlineThickness(1.f);
+    target.draw(screenBorder);
+
+    // Top-right "SECURE SYSTEM" indicator
+    if (showTopRightBadge) {
+        const float ssW = measureTextWidth(menuFont, "SECURE SYSTEM", 13, false);
+        sf::Text ssTxt(menuFont, "SECURE SYSTEM", 13);
+        ssTxt.setFillColor(sf::Color::White);
+        ssTxt.setPosition({w - 58.f - ssW, 30.f});
+        target.draw(ssTxt);
+
+        sf::RectangleShape topSq({9.f, 9.f});
+        topSq.setPosition({w - 43.f, 33.f});
+        topSq.setFillColor(bright);
+        target.draw(topSq);
+    }
+
+    // Bottom horizontal green line
+    sf::RectangleShape bottomLine({w - 32.f, 1.f});
+    bottomLine.setPosition({16.f, h - 54.f});
+    bottomLine.setFillColor(bright);
+    target.draw(bottomLine);
+
+    // Bottom-left and bottom-right green squares
+    sf::RectangleShape blSq({9.f, 9.f});
+    blSq.setPosition({30.f, h - 37.f});
+    blSq.setFillColor(bright);
+    target.draw(blSq);
+
+    sf::RectangleShape brSq({9.f, 9.f});
+    brSq.setPosition({w - 39.f, h - 37.f});
+    brSq.setFillColor(bright);
+    target.draw(brSq);
+
+    if (!footerLeft.empty()) {
+        sf::Text flTxt(menuFont, footerLeft, 13);
+        flTxt.setFillColor(sf::Color::White);
+        flTxt.setPosition({52.f, h - 41.f});
+        target.draw(flTxt);
+    }
+
+    if (!footerRight.empty()) {
+        const float frW = measureTextWidth(menuFont, footerRight, 13, false);
+        sf::Text frTxt(menuFont, footerRight, 13);
+        frTxt.setFillColor(d1GreenSubtle());
+        frTxt.setPosition({w - 52.f - frW, h - 41.f});
+        target.draw(frTxt);
+    }
 }
 
 bool Renderer::isInside(float mx, float my, float x, float y, float w, float h) {
