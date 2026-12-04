@@ -2,9 +2,49 @@
 
 #include "Graph.h"
 #include <SFML/Graphics.hpp>
+#include <cstdint>
+#include <optional>
 #include <string>
 
 namespace EscapeNetwork {
+
+// Text alignment constants (no enum / enum class allowed)
+static const int TEXT_ALIGN_LEFT   = 0;
+static const int TEXT_ALIGN_CENTER = 1;
+static const int TEXT_ALIGN_RIGHT  = 2;
+
+struct TextCacheSlot {
+    std::optional<sf::Text> text;
+    std::string key;
+    const sf::Font* fontPtr;
+    unsigned int size;
+    bool bold;
+    int align;
+    float lineSpacing;
+    sf::Color lastColor;
+    float lastX;
+    float lastY;
+    std::uint64_t lastFrame;
+    bool used;
+
+    TextCacheSlot()
+        : fontPtr(nullptr), size(0), bold(false), align(TEXT_ALIGN_LEFT),
+          lineSpacing(1.0f), lastColor(sf::Color::White),
+          lastX(0.f), lastY(0.f), lastFrame(0), used(false) {}
+};
+
+// Fixed-capacity set-associative sf::Text pool (matches D1's VaultHeist::UiCache;
+// no std::vector, no enum, no globals). Eliminates per-frame HarfBuzz text shaping.
+struct TextCache {
+    static const int TEXT_BUCKETS = 64;
+    static const int TEXT_WAYS    = 4;
+    static const int POOL_CAP     = TEXT_BUCKETS * TEXT_WAYS;
+
+    TextCacheSlot slots[POOL_CAP];
+    std::uint64_t frameTick;
+
+    TextCache() : frameTick(0) {}
+};
 
 // Visual state constants (no enum / enum class allowed)
 static const int VS_UNVISITED = 0; // Neutral grey
@@ -84,7 +124,8 @@ public:
                    const GraphVisuals& visuals,
                    float canvasX,
                    float canvasY,
-                   int hoveredVertexId = -1) const;
+                   int hoveredVertexId = -1,
+                   TextCache* cache = nullptr) const;
 
     // Returns vertex id under mouse (mx, my), or -1 if none
     int hitTestVertex(const Graph& graph,
@@ -118,6 +159,18 @@ public:
                           float accentLen = 14.f,
                           float accentThk = 3.f);
 
+    // Pooled text renderer (caches sf::Text geometry across frames when cache != nullptr)
+    static void drawText(sf::RenderTarget& target,
+                         TextCache* cache,
+                         const sf::Font& font,
+                         const std::string& str,
+                         unsigned int charSize,
+                         sf::Color color,
+                         float x, float y,
+                         bool bold = false,
+                         int align = TEXT_ALIGN_LEFT,
+                         float lineSpacing = 1.0f);
+
     static void drawButton(sf::RenderTarget& target,
                            const sf::Font& font,
                            const std::string& label,
@@ -126,7 +179,8 @@ public:
                            sf::Color fill = sf::Color(5, 16, 9, 225),
                            sf::Color outline = sf::Color(0, 255, 65),
                            unsigned int charSize = 15,
-                           bool cornerAccents = true);
+                           bool cornerAccents = true,
+                           TextCache* cache = nullptr);
 
     // D1-matching outer green border, top-right SECURE SYSTEM badge, and bottom status bar
     static void drawScreenChrome(sf::RenderTarget& target,
@@ -134,7 +188,8 @@ public:
                                  float w, float h,
                                  const std::string& footerLeft = "ESCAPE NETWORK  |  v1.0.0",
                                  const std::string& footerRight = "",
-                                 bool showTopRightBadge = true);
+                                 bool showTopRightBadge = true,
+                                 TextCache* cache = nullptr);
 
     // D1-matching split-color title ("GREEN " + "WHITE")
     static void drawSplitTitle(sf::RenderTarget& target,
@@ -143,7 +198,8 @@ public:
                                const std::string& whitePart,
                                unsigned int charSize,
                                float x, float y,
-                               bool centered = false);
+                               bool centered = false,
+                               TextCache* cache = nullptr);
 
     static float measureTextWidth(const sf::Font& font,
                                   const std::string& str,
