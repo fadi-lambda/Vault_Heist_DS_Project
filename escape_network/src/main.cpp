@@ -83,6 +83,73 @@ static inline float measureAdvanceWidth(const sf::Font& font, const std::string&
     return (curW > maxW) ? curW : maxW;
 }
 
+static std::string wrapTextToWidth(const sf::Font& font, const std::string& text,
+                                   unsigned int size, float maxWidth, bool bold = false) {
+    std::string out;
+    std::string line;
+    std::size_t i = 0;
+    while (i <= text.size()) {
+        std::size_t sp = text.find(' ', i);
+        std::string word = (sp == std::string::npos) ? text.substr(i) : text.substr(i, sp - i);
+        if (line.empty()) {
+            line = word;
+        } else if (measureAdvanceWidth(font, line + " " + word, size, bold) <= maxWidth) {
+            line += " " + word;
+        } else {
+            if (!out.empty()) out += '\n';
+            out += line;
+            line = word;
+        }
+        if (sp == std::string::npos) break;
+        i = sp + 1;
+    }
+    if (!line.empty()) {
+        if (!out.empty()) out += '\n';
+        out += line;
+    }
+    return out;
+}
+
+// Campaign Map ladder-graph geometry helpers (shared by renderer, click & hover handlers)
+static const float CMAP_COL_X[2] = { 578.f, 978.f };
+static const float CMAP_ROW_Y0   = 148.f;
+static const float CMAP_ROW_STEP = 95.f;
+static const float CMAP_NODE_R   = 30.f;
+static const float CMAP_HIT_R    = 33.f;
+static const float CMAP_ACT_X    = 48.f;
+static const float CMAP_ACT_W    = 236.f;
+static const float CMAP_ACT_H    = 52.f;
+
+static inline void getCampaignNodeCenter(int idx, float& outX, float& outY) {
+    int actIdx = idx / 2;
+    int colIdx = idx % 2;
+    outX = CMAP_COL_X[colIdx];
+    outY = CMAP_ROW_Y0 + static_cast<float>(actIdx) * CMAP_ROW_STEP;
+}
+
+static inline int hitTestCampaignNode(float mx, float my, int count) {
+    for (int i = 0; i < count; ++i) {
+        float nx = 0.f, ny = 0.f;
+        getCampaignNodeCenter(i, nx, ny);
+        float dx = mx - nx;
+        float dy = my - ny;
+        if (dx * dx + dy * dy <= CMAP_HIT_R * CMAP_HIT_R) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static inline int hitTestCampaignAct(float mx, float my) {
+    for (int a = 0; a < 5; ++a) {
+        float rowY = CMAP_ROW_Y0 + static_cast<float>(a) * CMAP_ROW_STEP;
+        if (Renderer::isInside(mx, my, CMAP_ACT_X, rowY - CMAP_ACT_H * 0.5f, CMAP_ACT_W, CMAP_ACT_H)) {
+            return a;
+        }
+    }
+    return -1;
+}
+
 struct AppPaths {
     std::filesystem::path exeDir;
     std::filesystem::path repoRoot;
@@ -767,6 +834,20 @@ int main(int argc, char** argv) {
         { 52, 5, "5.2 Escape Capacity",     "Edmonds-Karp Max Flow",         false, 0 }
     };
 
+    // Preload each mission's JSON metadata via LevelManager for the Campaign Map briefing box
+    LevelMetadata campaignMeta[CAMPAIGN_COUNT];
+    for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
+        Graph tmpGraph;
+        std::string tmpErr;
+        if (!levelManager.loadLevelById(campaign[i].levelId, tmpGraph, campaignMeta[i], tmpErr)) {
+            campaignMeta[i].levelId = campaign[i].levelId;
+            campaignMeta[i].act = campaign[i].act;
+            campaignMeta[i].title = campaign[i].title;
+            campaignMeta[i].conceptText = campaign[i].conceptText;
+            campaignMeta[i].objective = campaign[i].conceptText;
+        }
+    }
+
     int currentScreen = SCREEN_MAIN_MENU;
     int menuSelectedIdx = 0;
     int activeCampaignIdx = -1;
@@ -1002,33 +1083,167 @@ int main(int argc, char** argv) {
                                        "MISSION BRIEFING",
                                        "PRESS [ESC] TO RETURN");
 
-            Renderer::drawPanel(target, 120.f, 76.f, 1040.f, 540.f,
+            Renderer::drawPanel(target, 100.f, 68.f, 1080.f, 560.f,
                                 d1PanelFill(), d1Green(), 1.5f, true, 14.f, 3.f);
 
-            sf::Text hdr(menuFont, "MISSION BRIEFING & CONTROLS", 28);
+            sf::Text hdr(menuFont, "MISSION BRIEFING & CONTROLS", 26);
             hdr.setStyle(sf::Text::Bold);
             hdr.setFillColor(d1Green());
-            hdr.setPosition({164.f, 108.f});
+            hdr.setPosition({140.f, 94.f});
             target.draw(hdr);
 
-            sf::RectangleShape div({952.f, 1.5f});
-            div.setPosition({164.f, 154.f});
+            sf::RectangleShape div({1000.f, 1.5f});
+            div.setPosition({140.f, 136.f});
             div.setFillColor(sf::Color(0, 255, 65, 140));
             target.draw(div);
 
-            std::string body =
-                "1. Navigate 5 Acts (10 missions) from Vault District to the Airfield.\n"
-                "2. Click vertices on the graph canvas to inspect degrees and neighbors.\n"
-                "3. Use Run [R], Step [Space / S], Restart [Backspace], and Hint [H] controls.\n"
-                "4. Visual Cues: Grey = Unvisited | Gold (*) = Current | Blue (?) = Frontier\n"
-                "   Teal (~) = Visited | Green (OK) = Accepted | Red (X) = Rejected.\n"
-                "5. Heat & Stars: Minimize mistakes and path cost to earn 3 stars!\n"
-                "6. Press [Esc] anytime to return to the previous screen.";
-            sf::Text txt(bodyFont, body, 17);
-            txt.setFillColor(d1TextBody());
-            txt.setPosition({164.f, 184.f});
-            txt.setLineSpacing(1.55f);
-            target.draw(txt);
+            // Section 1: Campaign Overview
+            sf::Text s1Hdr(menuFont, "CAMPAIGN OVERVIEW", 15);
+            s1Hdr.setStyle(sf::Text::Bold);
+            s1Hdr.setFillColor(d1Gold());
+            s1Hdr.setPosition({140.f, 152.f});
+            target.draw(s1Hdr);
+
+            sf::Text s1Body(bodyFont,
+                "Complete 5 Acts (10 missions) across the Escape Network - from graph reconnaissance in Act 1 to\n"
+                "shortest paths, spanning trees, scheduling, and maximum flow in Act 5. Select any node on the Campaign Map to deploy.",
+                15);
+            s1Body.setFillColor(d1TextBody());
+            s1Body.setPosition({140.f, 176.f});
+            s1Body.setLineSpacing(1.38f);
+            target.draw(s1Body);
+
+            // Section 2: Controls
+            sf::Text s2Hdr(menuFont, "MISSION CONTROLS", 15);
+            s2Hdr.setStyle(sf::Text::Bold);
+            s2Hdr.setFillColor(d1Gold());
+            s2Hdr.setPosition({140.f, 232.f});
+            target.draw(s2Hdr);
+
+            const char* ctrlKeys[4] = {
+                "Run [R]",
+                "Step [Space / S]",
+                "Restart [Backspace]",
+                "Other Keys"
+            };
+            const char* ctrlDescs[4] = {
+                "Execute the mission algorithm to completion and open the validation debrief.",
+                "Advance one step at a time; after the final step, press again (or click Submit [S]) to validate.",
+                "Reset the current mission back to its initial state.",
+                "Click Vertex (inspect degree & neighbors)  |  Hint [H]  |  Mode [T] (BFS/DFS on 1.2)  |  Back [Esc]"
+            };
+            for (int i = 0; i < 4; ++i) {
+                float cy = 256.f + static_cast<float>(i) * 24.f;
+                sf::Text kTxt(bodyFont, ctrlKeys[i], 14);
+                kTxt.setStyle(sf::Text::Bold);
+                kTxt.setFillColor(d1GreenSubtle());
+                kTxt.setPosition({152.f, cy});
+                target.draw(kTxt);
+
+                sf::Text dTxt(bodyFont, ctrlDescs[i], 14);
+                dTxt.setFillColor(d1TextBody());
+                dTxt.setPosition({318.f, cy});
+                target.draw(dTxt);
+            }
+
+            // Section 3: Visual-Cue Legend (exact Renderer VS_* colors + secondary cues)
+            sf::Text s3Hdr(menuFont, "VISUAL-CUE LEGEND  (COLOR + SECONDARY CUE)", 15);
+            s3Hdr.setStyle(sf::Text::Bold);
+            s3Hdr.setFillColor(d1Gold());
+            s3Hdr.setPosition({140.f, 362.f});
+            target.draw(s3Hdr);
+
+            struct LegendItem {
+                const char* name;
+                const char* desc;
+                const char* badge;
+                sf::Color fill;
+                sf::Color outline;
+                bool hasHalo;
+            };
+            const LegendItem legend[6] = {
+                { "Unvisited", "Neutral grey, thin outline, no badge",          "",   sf::Color(32, 42, 46),  sf::Color(135, 155, 150), false },
+                { "Current",   "Gold + outer halo ring + [*] badge (4px edge)", "*",  sf::Color(115, 86, 20), sf::Color(255, 210, 40),  true  },
+                { "Frontier",  "Blue + [?] badge",                              "?",  sf::Color(28, 66, 120), sf::Color(80, 175, 250),  false },
+                { "Visited",   "Teal + [~] badge",                              "~",  sf::Color(22, 84, 92),  sf::Color(70, 195, 200),  false },
+                { "Accepted",  "Green + outer halo ring + [OK] badge (4px edge)","OK",sf::Color(14, 78, 36),  sf::Color(0, 255, 65),    true  },
+                { "Rejected",  "Red + [X] badge",                               "X",  sf::Color(110, 32, 36), sf::Color(245, 85, 85),   false }
+            };
+
+            for (int i = 0; i < 6; ++i) {
+                int col = i % 2;
+                int row = i / 2;
+                float lx = (col == 0) ? 160.f : 660.f;
+                float ly = 402.f + static_cast<float>(row) * 42.f;
+                const LegendItem& item = legend[i];
+
+                if (item.hasHalo) {
+                    sf::CircleShape halo(14.f);
+                    halo.setOrigin({14.f, 14.f});
+                    halo.setPosition({lx, ly});
+                    halo.setFillColor(sf::Color::Transparent);
+                    halo.setOutlineThickness(1.5f);
+                    halo.setOutlineColor(item.outline);
+                    target.draw(halo);
+                }
+                sf::CircleShape dot(10.f);
+                dot.setOrigin({10.f, 10.f});
+                dot.setPosition({lx, ly});
+                dot.setFillColor(item.fill);
+                dot.setOutlineThickness(item.badge[0] == '\0' ? 1.5f : 2.5f);
+                dot.setOutlineColor(item.outline);
+                target.draw(dot);
+
+                if (item.badge[0] != '\0') {
+                    sf::CircleShape bDot(6.5f);
+                    bDot.setOrigin({6.5f, 6.5f});
+                    bDot.setPosition({lx + 9.f, ly - 9.f});
+                    bDot.setFillColor(item.outline);
+                    target.draw(bDot);
+
+                    sf::Text bTxt(bodyFont, item.badge, 8);
+                    bTxt.setStyle(sf::Text::Bold);
+                    bTxt.setFillColor(sf::Color(6, 14, 10));
+                    auto bb = bTxt.getLocalBounds();
+                    bTxt.setOrigin({bb.position.x + bb.size.x * 0.5f, bb.position.y + bb.size.y * 0.5f});
+                    bTxt.setPosition({lx + 9.f, ly - 9.f});
+                    target.draw(bTxt);
+                }
+
+                sf::Text nameTxt(menuFont, item.name, 13);
+                nameTxt.setStyle(sf::Text::Bold);
+                nameTxt.setFillColor(item.outline);
+                nameTxt.setPosition({lx + 24.f, ly - 10.f});
+                target.draw(nameTxt);
+
+                sf::Text descTxt(bodyFont, item.desc, 13);
+                descTxt.setFillColor(d1TextBody());
+                descTxt.setPosition({lx + 116.f, ly - 9.f});
+                target.draw(descTxt);
+            }
+
+            // Section 4: Scoring, Heat & Stars
+            sf::RectangleShape s4Div({1000.f, 1.f});
+            s4Div.setPosition({140.f, 526.f});
+            s4Div.setFillColor(sf::Color(0, 255, 65, 90));
+            target.draw(s4Div);
+
+            sf::Text s4Hdr(menuFont, "HEAT, MISTAKES & STARS", 14);
+            s4Hdr.setStyle(sf::Text::Bold);
+            s4Hdr.setFillColor(d1Gold());
+            s4Hdr.setPosition({140.f, 538.f});
+            target.draw(s4Hdr);
+
+            std::string s4Wrapped = wrapTextToWidth(
+                bodyFont,
+                "Heat budgets and mistake tracking apply only to route missions (2.1 Dijkstra, 2.2 Bellman-Ford); "
+                "all other missions award stars based on validation correctness and mistake budget.",
+                14, 990.f, false);
+            sf::Text s4Body(bodyFont, s4Wrapped, 14);
+            s4Body.setFillColor(d1TextBody());
+            s4Body.setPosition({140.f, 562.f});
+            s4Body.setLineSpacing(1.35f);
+            target.draw(s4Body);
 
             Renderer::drawButton(target, menuFont, "Back to Menu [Esc]",
                                  W * 0.5f - 150.f, 650.f, 300.f, 48.f,
@@ -1141,13 +1356,13 @@ int main(int argc, char** argv) {
         }
 
         // =====================================================================
-        // 4. CAMPAIGN MAP (5 ACTS, 10 MISSIONS — D1 vault_door_bg + green chrome)
+        // 4. CAMPAIGN MAP (Connected 2x5 Ladder Graph + Act Sidebar + Briefing)
         // =====================================================================
         else if (currentScreen == SCREEN_CAMPAIGN_MAP) {
             drawVaultMenuBg();
             Renderer::drawScreenChrome(target, menuFont, W, H,
                                        "CAMPAIGN MAP  |  5 ACTS, 10 MISSIONS",
-                                       "SELECT A MISSION TO DEPLOY",
+                                       "HOVER NODE FOR BRIEFING  |  CLICK TO DEPLOY",
                                        false);
 
             Renderer::drawSplitTitle(target, menuFont, "ESCAPE ", "NETWORK", 26, 44.f, 26.f, false);
@@ -1167,46 +1382,303 @@ int main(int argc, char** argv) {
             topDiv.setFillColor(sf::Color(0, 255, 65, 130));
             target.draw(topDiv);
 
+            const int hoveredAct  = hitTestCampaignAct(mx, my);
+            const int hoveredNode = hitTestCampaignNode(mx, my, CAMPAIGN_COUNT);
+
             const char* actHead[5] = { "ACT 1", "ACT 2", "ACT 3", "ACT 4", "ACT 5" };
-            const char* actTail[5] = {
-                " : RECONNAISSANCE  (Representations, BFS/DFS, Components, Cycles)",
-                " : SHORTEST ESCAPE  (Dijkstra & Bellman-Ford)",
-                " : INFRASTRUCTURE MST  (Kruskal + Union-Find & Prim)",
-                " : COORDINATION  (Topological Sort & Bipartite Two-Colouring)",
-                " : BOTTLENECKS & FLOW  (Bridges/Articulation & Edmonds-Karp)"
+            const char* actTheme[5] = {
+                "RECONNAISSANCE  (Representations, BFS/DFS, Components, Cycles)",
+                "SHORTEST ESCAPE  (Dijkstra & Bellman-Ford)",
+                "INFRASTRUCTURE MST  (Kruskal + Union-Find & Prim)",
+                "COORDINATION  (Topological Sort & Bipartite Two-Colouring)",
+                "BOTTLENECKS & FLOW  (Bridges/Articulation & Edmonds-Karp)"
             };
 
+            // Left Sidebar: plain-text ACT 1..ACT 5 list (matching Main Menu style)
             for (int a = 0; a < 5; ++a) {
-                float rowY = 92.f + static_cast<float>(a) * 124.f;
-                float headW = Renderer::measureTextWidth(menuFont, actHead[a], 14, true);
+                const float rowY = CMAP_ROW_Y0 + static_cast<float>(a) * CMAP_ROW_STEP;
+                const bool actHov = (hoveredAct == a);
+                const bool actDim = (hoveredAct >= 0 && !actHov);
 
-                sf::Text ah(menuFont, actHead[a], 14);
-                ah.setStyle(sf::Text::Bold);
-                ah.setFillColor(d1Green());
-                ah.setPosition({50.f, rowY + 4.f});
-                target.draw(ah);
+                if (actHov) {
+                    sf::Text marker(menuFont, ">", 22);
+                    marker.setStyle(sf::Text::Bold);
+                    marker.setFillColor(d1Green());
+                    marker.setPosition({64.f, rowY - 14.f});
+                    target.draw(marker);
 
-                sf::Text at(bodyFont, actTail[a], 14);
-                at.setFillColor(d1Gold());
-                at.setPosition({50.f + headW, rowY + 4.f});
-                target.draw(at);
+                    sf::Text aTxt(menuFont, actHead[a], 22);
+                    aTxt.setStyle(sf::Text::Bold);
+                    aTxt.setFillColor(d1Green());
+                    aTxt.setPosition({92.f, rowY - 14.f});
+                    target.draw(aTxt);
 
-                for (int c = 0; c < 2; ++c) {
-                    int idx = a * 2 + c;
-                    const CampaignEntry& entry = campaign[idx];
-                    float cardX = (c == 0) ? 50.f : 655.f;
-                    float cardY = rowY + 30.f;
-                    bool hov = Renderer::isInside(mx, my, cardX, cardY, 575.f, 66.f);
-
-                    std::string badge = entry.completed
-                        ? ("[" + std::to_string(entry.stars) + "/3 *]")
-                        : "[READY]";
-                    std::string label = std::string(entry.title) + "  -  " + entry.conceptText + "   " + badge;
-
-                    Renderer::drawButton(target, bodyFont, label, cardX, cardY, 575.f, 66.f, hov,
-                                         entry.completed ? sf::Color(10, 44, 22, 236) : sf::Color(6, 16, 10, 230),
-                                         entry.completed ? d1Gold() : d1Green(), 14);
+                    sf::RectangleShape aLine({168.f, 2.f});
+                    aLine.setPosition({92.f, rowY + 18.f});
+                    aLine.setFillColor(d1Green());
+                    target.draw(aLine);
+                } else {
+                    sf::Text aTxt(menuFont, actHead[a], 22);
+                    aTxt.setFillColor(actDim ? sf::Color(150, 165, 158) : sf::Color::White);
+                    aTxt.setPosition({92.f, rowY - 14.f});
+                    target.draw(aTxt);
                 }
+            }
+
+            // Main Ladder-Graph Container Panel
+            Renderer::drawPanel(target, 320.f, 92.f, 916.f, 496.f,
+                                sf::Color(6, 14, 10, 212), sf::Color(0, 255, 65, 130), 1.5f, true, 12.f, 2.5f);
+
+            // 1) Draw vertical column edges: (1.1-2.1-3.1-4.1-5.1) and (1.2-2.2-3.2-4.2-5.2)
+            for (int c = 0; c < 2; ++c) {
+                for (int a = 0; a < 4; ++a) {
+                    float x1 = 0.f, y1 = 0.f, x2 = 0.f, y2 = 0.f;
+                    getCampaignNodeCenter(a * 2 + c, x1, y1);
+                    getCampaignNodeCenter((a + 1) * 2 + c, x2, y2);
+                    sf::Color vCol = (hoveredAct >= 0) ? sf::Color(55, 76, 68) : sf::Color(92, 126, 112);
+                    sf::RectangleShape vEdge({2.5f, y2 - y1});
+                    vEdge.setOrigin({1.25f, 0.f});
+                    vEdge.setPosition({x1, y1});
+                    vEdge.setFillColor(vCol);
+                    target.draw(vEdge);
+                }
+            }
+
+            // 2) Draw horizontal act edges: (1.1-1.2, 2.1-2.2, 3.1-3.2, 4.1-4.2, 5.1-5.2)
+            for (int a = 0; a < 5; ++a) {
+                float x1 = 0.f, y1 = 0.f, x2 = 0.f, y2 = 0.f;
+                getCampaignNodeCenter(a * 2, x1, y1);
+                getCampaignNodeCenter(a * 2 + 1, x2, y2);
+
+                const bool actLit = (hoveredAct == a);
+                const bool nodeRowLit = (hoveredNode >= 0 && (hoveredNode / 2) == a);
+                sf::Color hCol;
+                float hThk = 2.5f;
+                if (actLit) {
+                    hCol = d1Green();
+                    hThk = 4.5f;
+                } else if (nodeRowLit) {
+                    hCol = sf::Color(0, 215, 65, 195);
+                    hThk = 3.2f;
+                } else if (hoveredAct >= 0) {
+                    hCol = sf::Color(60, 80, 72);
+                } else {
+                    hCol = sf::Color(118, 150, 136);
+                }
+
+                sf::RectangleShape hEdge({x2 - x1, hThk});
+                hEdge.setOrigin({0.f, hThk * 0.5f});
+                hEdge.setPosition({x1, y1});
+                hEdge.setFillColor(hCol);
+                target.draw(hEdge);
+            }
+
+            // 3) Draw mission nodes (10 nodes in 2 columns x 5 rows)
+            for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
+                const CampaignEntry& entry = campaign[i];
+                const int actIdx = i / 2;
+                const int colIdx = i % 2;
+                float nx = 0.f, ny = 0.f;
+                getCampaignNodeCenter(i, nx, ny);
+
+                const bool actLit   = (hoveredAct == actIdx);
+                const bool nodeHov  = (hoveredNode == i);
+                const bool lit      = actLit || nodeHov;
+                const bool dimmed   = (hoveredAct >= 0 && !actLit);
+                const bool done     = entry.completed;
+
+                // Outer halo ring when highlighted or completed
+                if (lit || (done && !dimmed)) {
+                    sf::CircleShape halo(CMAP_NODE_R + 6.f);
+                    halo.setOrigin({CMAP_NODE_R + 6.f, CMAP_NODE_R + 6.f});
+                    halo.setPosition({nx, ny});
+                    halo.setFillColor(sf::Color::Transparent);
+                    halo.setOutlineThickness(2.f);
+                    halo.setOutlineColor(lit ? d1Green() : d1Gold());
+                    target.draw(halo);
+                }
+
+                // Node body circle
+                sf::Color fillCol    = sf::Color(12, 24, 18);
+                sf::Color outlineCol = sf::Color(200, 224, 212);
+                float outlineThk     = 2.2f;
+                if (lit) {
+                    fillCol    = sf::Color(12, 62, 28);
+                    outlineCol = d1Green();
+                    outlineThk = 3.5f;
+                } else if (done) {
+                    fillCol    = sf::Color(14, 48, 24);
+                    outlineCol = dimmed ? sf::Color(140, 120, 45) : d1Gold();
+                    outlineThk = 3.f;
+                } else if (dimmed) {
+                    fillCol    = sf::Color(14, 20, 18);
+                    outlineCol = sf::Color(92, 110, 104);
+                    outlineThk = 1.8f;
+                }
+
+                sf::CircleShape nodeCircle(CMAP_NODE_R);
+                nodeCircle.setOrigin({CMAP_NODE_R, CMAP_NODE_R});
+                nodeCircle.setPosition({nx, ny});
+                nodeCircle.setFillColor(fillCol);
+                nodeCircle.setOutlineThickness(outlineThk);
+                nodeCircle.setOutlineColor(outlineCol);
+                target.draw(nodeCircle);
+
+                // Mission code inside circle ("1.1" .. "5.2")
+                std::string codeStr = std::to_string(actIdx + 1) + "." + std::to_string(colIdx + 1);
+                sf::Text codeTxt(menuFont, codeStr, 17);
+                codeTxt.setStyle(sf::Text::Bold);
+                if (lit) codeTxt.setFillColor(d1Green());
+                else if (done && !dimmed) codeTxt.setFillColor(d1Gold());
+                else if (dimmed) codeTxt.setFillColor(sf::Color(145, 160, 155));
+                else codeTxt.setFillColor(sf::Color::White);
+                auto cb = codeTxt.getLocalBounds();
+                codeTxt.setOrigin({cb.position.x + cb.size.x * 0.5f, cb.position.y + cb.size.y * 0.5f});
+                codeTxt.setPosition({nx, ny});
+                target.draw(codeTxt);
+
+                // Completion checkmark badge on top-right of completed nodes
+                if (done) {
+                    sf::CircleShape okBadge(10.f);
+                    okBadge.setOrigin({10.f, 10.f});
+                    okBadge.setPosition({nx + CMAP_NODE_R - 4.f, ny - CMAP_NODE_R + 4.f});
+                    okBadge.setFillColor(dimmed ? sf::Color(140, 120, 45) : d1Gold());
+                    target.draw(okBadge);
+
+                    sf::Text okTxt(bodyFont, "OK", 9);
+                    okTxt.setStyle(sf::Text::Bold);
+                    okTxt.setFillColor(sf::Color(6, 14, 10));
+                    auto ob = okTxt.getLocalBounds();
+                    okTxt.setOrigin({ob.position.x + ob.size.x * 0.5f, ob.position.y + ob.size.y * 0.5f});
+                    okTxt.setPosition({nx + CMAP_NODE_R - 4.f, ny - CMAP_NODE_R + 4.f});
+                    target.draw(okTxt);
+                }
+
+                // Side label (short title + completion status) to the left of col 0, right of col 1
+                std::string shortTitle = campaignMeta[i].title.empty() ? std::string(entry.title) : campaignMeta[i].title;
+                if (shortTitle.size() > 4 && shortTitle[1] == '.' && shortTitle[3] == ' ') {
+                    shortTitle = shortTitle.substr(4);
+                }
+                std::string statusTag = done
+                    ? ("[" + std::to_string(entry.stars) + "/3 *] COMPLETED")
+                    : "[READY]";
+
+                sf::Text nameTxt(bodyFont, shortTitle, 14);
+                if (lit) nameTxt.setStyle(sf::Text::Bold);
+                nameTxt.setFillColor(lit ? d1Green() : (dimmed ? sf::Color(125, 140, 134) : sf::Color(225, 240, 232)));
+
+                sf::Text statTxt(bodyFont, statusTag, 12);
+                statTxt.setFillColor(done ? (dimmed ? sf::Color(140, 120, 45) : d1Gold())
+                                          : (dimmed ? sf::Color(92, 112, 102) : d1GreenSubtle()));
+
+                if (colIdx == 0) {
+                    float nw = measureAdvanceWidth(bodyFont, shortTitle, 14, lit);
+                    float sw = measureAdvanceWidth(bodyFont, statusTag, 12, false);
+                    nameTxt.setPosition({nx - CMAP_NODE_R - 14.f - nw, ny - 16.f});
+                    statTxt.setPosition({nx - CMAP_NODE_R - 14.f - sw, ny + 4.f});
+                } else {
+                    nameTxt.setPosition({nx + CMAP_NODE_R + 14.f, ny - 16.f});
+                    statTxt.setPosition({nx + CMAP_NODE_R + 14.f, ny + 4.f});
+                }
+                target.draw(nameTxt);
+                target.draw(statTxt);
+            }
+
+            // 4) Bottom Mission Description Box (shows hovered node's JSON title + objective)
+            sf::Color descBorder = (hoveredNode >= 0)
+                ? (campaign[hoveredNode].completed ? d1Gold() : d1Green())
+                : (hoveredAct >= 0 ? d1Green() : sf::Color(0, 255, 65, 140));
+            Renderer::drawPanel(target, 44.f, 604.f, 1192.f, 124.f,
+                                d1PanelFill(), descBorder, 1.5f, true, 10.f, 2.5f);
+
+            if (hoveredNode >= 0) {
+                const CampaignEntry& e = campaign[hoveredNode];
+                const LevelMetadata& m = campaignMeta[hoveredNode];
+                std::string mTitle = m.title.empty() ? std::string(e.title) : m.title;
+                std::string mConcept = m.conceptText.empty() ? std::string(e.conceptText) : m.conceptText;
+                std::string mObj = m.objective.empty() ? mConcept : m.objective;
+
+                sf::Text dTitle(menuFont, mTitle, 17);
+                dTitle.setStyle(sf::Text::Bold);
+                dTitle.setFillColor(d1Green());
+                dTitle.setPosition({68.f, 618.f});
+                target.draw(dTitle);
+
+                float titleW = measureAdvanceWidth(menuFont, mTitle, 17, true);
+                sf::Text dConcept(bodyFont, "  //  " + mConcept, 14);
+                dConcept.setFillColor(d1Gold());
+                dConcept.setPosition({68.f + titleW, 621.f});
+                target.draw(dConcept);
+
+                std::string rightBadge = e.completed
+                    ? ("COMPLETED  [" + std::to_string(e.stars) + "/3 *]  -  CLICK TO REPLAY")
+                    : "STATUS: READY  -  CLICK NODE TO DEPLOY";
+                float rbW = measureAdvanceWidth(menuFont, rightBadge, 12, true);
+                sf::Text rbTxt(menuFont, rightBadge, 12);
+                rbTxt.setStyle(sf::Text::Bold);
+                rbTxt.setFillColor(e.completed ? d1Gold() : d1GreenSubtle());
+                rbTxt.setPosition({1212.f - rbW, 622.f});
+                target.draw(rbTxt);
+
+                sf::RectangleShape dDiv({1144.f, 1.f});
+                dDiv.setPosition({68.f, 648.f});
+                dDiv.setFillColor(sf::Color(0, 255, 65, 95));
+                target.draw(dDiv);
+
+                std::string wrappedObj = wrapTextToWidth(bodyFont, "Objective: " + mObj, 15, 1140.f, false);
+                sf::Text dObj(bodyFont, wrappedObj, 15);
+                dObj.setFillColor(d1TextBody());
+                dObj.setPosition({68.f, 660.f});
+                dObj.setLineSpacing(1.35f);
+                target.draw(dObj);
+            } else if (hoveredAct >= 0) {
+                sf::Text dTitle(menuFont, std::string(actHead[hoveredAct]) + "  //", 17);
+                dTitle.setStyle(sf::Text::Bold);
+                dTitle.setFillColor(d1Green());
+                dTitle.setPosition({68.f, 618.f});
+                target.draw(dTitle);
+
+                float tw = measureAdvanceWidth(menuFont, std::string(actHead[hoveredAct]) + "  //", 17, true);
+                sf::Text dTheme(bodyFont, std::string("  ") + actTheme[hoveredAct], 14);
+                dTheme.setFillColor(d1Gold());
+                dTheme.setPosition({68.f + tw, 621.f});
+                target.draw(dTheme);
+
+                sf::RectangleShape dDiv({1144.f, 1.f});
+                dDiv.setPosition({68.f, 648.f});
+                dDiv.setFillColor(sf::Color(0, 255, 65, 95));
+                target.draw(dDiv);
+
+                const int idx1 = hoveredAct * 2;
+                const int idx2 = hoveredAct * 2 + 1;
+                std::string t1 = campaignMeta[idx1].title.empty() ? std::string(campaign[idx1].title) : campaignMeta[idx1].title;
+                std::string t2 = campaignMeta[idx2].title.empty() ? std::string(campaign[idx2].title) : campaignMeta[idx2].title;
+                sf::Text dInfo(bodyFont,
+                    "Missions in this Act:  " + t1 + "   |   " + t2 +
+                    "\nHover a mission node directly to inspect its objective, or click a node to deploy.", 15);
+                dInfo.setFillColor(d1TextBody());
+                dInfo.setPosition({68.f, 660.f});
+                dInfo.setLineSpacing(1.38f);
+                target.draw(dInfo);
+            } else {
+                sf::Text dTitle(menuFont, "MISSION BRIEFING", 16);
+                dTitle.setStyle(sf::Text::Bold);
+                dTitle.setFillColor(d1Gold());
+                dTitle.setPosition({68.f, 618.f});
+                target.draw(dTitle);
+
+                sf::RectangleShape dDiv({1144.f, 1.f});
+                dDiv.setPosition({68.f, 646.f});
+                dDiv.setFillColor(sf::Color(0, 255, 65, 80));
+                target.draw(dDiv);
+
+                sf::Text dHint(bodyFont,
+                    "Hover over an ACT on the left to highlight its mission pair and connecting edge.\n"
+                    "Hover any mission node (1.1 - 5.2) to read its title and objective, then click to deploy.", 15);
+                dHint.setFillColor(d1TextBody());
+                dHint.setPosition({68.f, 658.f});
+                dHint.setLineSpacing(1.38f);
+                target.draw(dHint);
             }
         }
 
@@ -1386,18 +1858,31 @@ int main(int argc, char** argv) {
     // =========================================================================
     if (headlessMode) {
         sf::RenderTexture rt({WIN_W, WIN_H});
-        auto saveRt = [&](const std::filesystem::path& outPath) -> bool {
+        auto saveRtAt = [&](const std::filesystem::path& outPath, float simMx, float simMy) -> bool {
             std::filesystem::create_directories(outPath.parent_path());
-            renderFrame(rt, -1.f, -1.f);
+            renderFrame(rt, simMx, simMy);
             rt.display();
             sf::Image img = rt.getTexture().copyToImage();
             return img.saveToFile(outPath.string());
+        };
+        auto saveRt = [&](const std::filesystem::path& outPath) -> bool {
+            return saveRtAt(outPath, -1.f, -1.f);
         };
 
         if (!captureMenusDir.empty()) {
             std::filesystem::path dir(captureMenusDir);
             currentScreen = SCREEN_MAIN_MENU;    saveRt(dir / "main_menu.png");
             currentScreen = SCREEN_CAMPAIGN_MAP; saveRt(dir / "campaign_map.png");
+            // Hover ACT 2 in left sidebar
+            saveRtAt(dir / "campaign_map_hover_act.png", CMAP_ACT_X + 60.f, CMAP_ROW_Y0 + CMAP_ROW_STEP);
+            // Hover node 2.1 with node 1.1 shown as completed for visual inspection
+            campaign[0].completed = true;
+            campaign[0].stars = 3;
+            float n21x = 0.f, n21y = 0.f;
+            getCampaignNodeCenter(2, n21x, n21y);
+            saveRtAt(dir / "campaign_map_hover_node.png", n21x, n21y);
+            campaign[0].completed = false;
+            campaign[0].stars = 0;
             currentScreen = SCREEN_INSTRUCTIONS; saveRt(dir / "instructions.png");
             currentScreen = SCREEN_SETTINGS;     saveRt(dir / "settings.png");
             std::cout << "Captured menu screenshots to " << dir.string() << "\n";
@@ -1642,15 +2127,10 @@ int main(int argc, char** argv) {
                     if (Renderer::isInside(cx, cy, 1010.f, 24.f, 220.f, 38.f)) {
                         playSfx(escSnd);
                         currentScreen = SCREEN_MAIN_MENU;
-                    }
-                    for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
-                        int actIdx = i / 2;
-                        int colIdx = i % 2;
-                        float rowY = 92.f + static_cast<float>(actIdx) * 124.f;
-                        float cardX = (colIdx == 0) ? 50.f : 655.f;
-                        if (Renderer::isInside(cx, cy, cardX, rowY + 30.f, 575.f, 66.f)) {
-                            openMission(i);
-                            break;
+                    } else {
+                        int clickedNode = hitTestCampaignNode(cx, cy, CAMPAIGN_COUNT);
+                        if (clickedNode >= 0) {
+                            openMission(clickedNode);
                         }
                     }
                 } else if (currentScreen == SCREEN_LEVEL_PLAY) {
@@ -1720,15 +2200,12 @@ int main(int argc, char** argv) {
             if (Renderer::isInside(mx, my, 1010.f, 24.f, 220.f, 38.f)) {
                 curHoverId = 100;
             } else {
-                for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
-                    int actIdx = i / 2;
-                    int colIdx = i % 2;
-                    float rowY = 92.f + static_cast<float>(actIdx) * 124.f;
-                    float cardX = (colIdx == 0) ? 50.f : 655.f;
-                    if (Renderer::isInside(mx, my, cardX, rowY + 30.f, 575.f, 66.f)) {
-                        curHoverId = i;
-                        break;
-                    }
+                int hovNode = hitTestCampaignNode(mx, my, CAMPAIGN_COUNT);
+                if (hovNode >= 0) {
+                    curHoverId = hovNode;
+                } else {
+                    int hovAct = hitTestCampaignAct(mx, my);
+                    if (hovAct >= 0) curHoverId = 50 + hovAct;
                 }
             }
         } else if (currentScreen == SCREEN_LEVEL_PLAY) {
