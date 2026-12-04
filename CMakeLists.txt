@@ -101,6 +101,27 @@ target_link_libraries(VaultHeist_EscapeNetwork
     PRIVATE SFML::Graphics SFML::Audio
 )
 
+# Launcher (thin 4th executable)
+file(GLOB LAUNCHER_SOURCES CONFIGURE_DEPENDS
+    "launcher/src/*.cpp"
+)
+
+add_executable(VaultHeistLauncher
+    ${LAUNCHER_SOURCES}
+)
+
+target_include_directories(VaultHeistLauncher
+    PRIVATE launcher/include include
+)
+
+if(MSVC)
+    target_compile_options(VaultHeistLauncher PRIVATE /Z7 /EHsc)
+endif()
+
+target_link_libraries(VaultHeistLauncher
+    PRIVATE SFML::Graphics SFML::Audio
+)
+
 # Tests
 add_subdirectory(tests)
 add_subdirectory(escape_network/tests)
