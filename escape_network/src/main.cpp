@@ -79,6 +79,9 @@ struct MissionSimulation {
           earnedStars(0), heatCapacity(0), isRouteMission(false) {}
 
     void reset() {
+        for (int i = 0; i < MAX_STEPS; ++i) {
+            steps[i] = SimStep();
+        }
         stepCount = 0;
         currentStep = 0;
         algorithmName = "";
@@ -135,7 +138,8 @@ void buildMissionSimulation(int levelId,
                             const Graph& graph,
                             const Validator& validator,
                             ScoreManager& scoreManager,
-                            MissionSimulation& sim) {
+                            MissionSimulation& sim,
+                            bool level12UseDfs = false) {
     sim.reset();
     const int n = graph.getVertexCount();
     const int m = graph.getEdgeCount();
@@ -170,9 +174,11 @@ void buildMissionSimulation(int levelId,
         sim.explanation = "Adjacency list matches all vertex degrees and incident edges.";
     }
     else if (levelId == 12) {
-        sim.algorithmName = "BFS + Components + Cycle";
+        sim.algorithmName = level12UseDfs ? "DFS + Components + Cycle" : "BFS + Components + Cycle";
         std::vector<TraversalStep> tSteps;
-        std::vector<int> order = Level1_2::runBfs(graph, Level1_2::DEFAULT_START_VERTEX, tSteps);
+        std::vector<int> order = level12UseDfs
+            ? Level1_2::runDfs(graph, Level1_2::DEFAULT_START_VERTEX, tSteps)
+            : Level1_2::runBfs(graph, Level1_2::DEFAULT_START_VERTEX, tSteps);
         ScoutReport rep = Level1_2::scout(graph, Level1_2::DEFAULT_START_VERTEX);
 
         for (std::size_t s = 0; s < tSteps.size() && sim.stepCount < MissionSimulation::MAX_STEPS; ++s) {
@@ -190,7 +196,8 @@ void buildMissionSimulation(int levelId,
             }
             st.currentVertex = tSteps[s].currentVertexId;
             st.label = tSteps[s].label;
-            st.detail = "Queue size: " + std::to_string(tSteps[s].frontierVertexIds.size()) +
+            st.detail = std::string(level12UseDfs ? "Stack size: " : "Queue size: ") +
+                        std::to_string(tSteps[s].frontierVertexIds.size()) +
                         " | Components: " + std::to_string(rep.componentCount) +
                         " | Cycle: " + (rep.hasCycle ? "YES" : "NO");
         }
@@ -198,7 +205,8 @@ void buildMissionSimulation(int levelId,
         ValidationResult vr = validator.validateTraversal(graph, ordArr, static_cast<int>(order.size()), Level1_2::DEFAULT_START_VERTEX);
         sim.validOutcome = vr.valid;
         sim.earnedStars = scoreManager.calculateNonRouteStars(vr.valid, 2);
-        sim.referenceSummary = "BFS from 0: " + joinInts(ordArr, static_cast<int>(order.size())) +
+        sim.referenceSummary = std::string(level12UseDfs ? "DFS from 0: " : "BFS from 0: ") +
+                               joinInts(ordArr, static_cast<int>(order.size())) +
                                " | Components=" + std::to_string(rep.componentCount) +
                                " | Cycle=" + (rep.hasCycle ? "YES" : "NO");
         sim.explanation = vr.message;
@@ -239,7 +247,9 @@ void buildMissionSimulation(int levelId,
     }
     else if (levelId == 22) {
         sim.algorithmName = "Bellman-Ford (Neg. Weights)";
+        sim.isRouteMission = true;
         TollRouteReport rep = Level2_2::computeTollRoute(graph, Level2_2::DEFAULT_SOURCE_VERTEX, Level2_2::DEFAULT_TARGET_VERTEX);
+        sim.heatCapacity = ScoreManager::computeRouteHeatCapacity(rep.shortestDistance);
         for (std::size_t i = 0; i < rep.path.size() && sim.stepCount < MissionSimulation::MAX_STEPS; ++i) {
             SimStep& st = sim.steps[sim.stepCount++];
             for (std::size_t k = 0; k <= i; ++k) {
@@ -253,17 +263,23 @@ void buildMissionSimulation(int levelId,
             st.currentVertex = rep.path[i];
             st.label = "Relax along toll route -> vertex " + std::to_string(rep.path[i]);
             st.detail = "Neg Cycle: " + std::string(rep.hasNegativeCycleReachableFromSource ? "DETECTED" : "NONE") +
-                        " | Dist: " + std::to_string(static_cast<int>(std::round(rep.shortestDistance)));
+                        " | Dist: " + std::to_string(static_cast<int>(std::round(rep.shortestDistance))) +
+                        " | Heat: " + std::to_string(sim.heatCapacity);
         }
         int* pArr = rep.path.empty() ? nullptr : &rep.path[0];
         ValidationResult vr = validator.validateShortestPath(
             graph, pArr, static_cast<int>(rep.path.size()),
             rep.shortestDistance, Level2_2::DEFAULT_SOURCE_VERTEX, Level2_2::DEFAULT_TARGET_VERTEX);
         sim.validOutcome = vr.valid && !rep.hasNegativeCycleReachableFromSource && rep.reachable;
-        sim.earnedStars = scoreManager.calculateNonRouteStars(sim.validOutcome, 2);
+        int routeHeat = static_cast<int>(std::round(rep.shortestDistance));
+        if (routeHeat < 0) routeHeat = 0;
+        routeHeat += scoreManager.getHeatUsed();
+        sim.earnedStars = scoreManager.calculateRouteStars(
+            rep.shortestDistance, rep.shortestDistance,
+            routeHeat, sim.heatCapacity, sim.validOutcome);
         sim.referenceSummary = "Path: " + joinInts(pArr, static_cast<int>(rep.path.size())) +
                                " (Net Cost = " + std::to_string(static_cast<int>(std::round(rep.shortestDistance))) + ")";
-        sim.explanation = "Bellman-Ford completed V-1 passes + negative-cycle check without modifying edge weights.";
+        sim.explanation = vr.message + " (V-1 passes + negative-cycle check).";
     }
     else if (levelId == 31 || levelId == 32) {
         bool isPrim = (levelId == 32);
@@ -503,6 +519,7 @@ int main() {
     GraphVisuals activeVisuals;
     int selectedVertexId = -1;
     int hintIdx = 0;
+    bool level12DfsMode = false;
     std::string statusText = "Select a mission from the Campaign Map to begin.";
 
     auto openMission = [&](int idx) {
@@ -523,7 +540,7 @@ int main() {
         scoreManager.reset();
         validator.reset();
         statePanel.reset();
-        buildMissionSimulation(campaign[idx].levelId, activeGraph, validator, scoreManager, sim);
+        buildMissionSimulation(campaign[idx].levelId, activeGraph, validator, scoreManager, sim, level12DfsMode);
         statePanel.setAlgorithm(sim.algorithmName, sim.stepCount);
         statusText = activeMeta.startStatus.empty() ? activeMeta.objective : activeMeta.startStatus;
         currentScreen = SCREEN_LEVEL_PLAY;
@@ -584,7 +601,10 @@ int main() {
                     if (kp->code == sf::Keyboard::Key::R) runToCompletion();
                     else if (kp->code == sf::Keyboard::Key::Space || kp->code == sf::Keyboard::Key::S) stepSimulation();
                     else if (kp->code == sf::Keyboard::Key::Backspace) openMission(activeCampaignIdx);
-                    else if (kp->code == sf::Keyboard::Key::H && !activeMeta.hints.empty()) {
+                    else if (kp->code == sf::Keyboard::Key::T && activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12) {
+                        level12DfsMode = !level12DfsMode;
+                        openMission(activeCampaignIdx);
+                    } else if (kp->code == sf::Keyboard::Key::H && !activeMeta.hints.empty()) {
                         statusText = "Hint: " + activeMeta.hints[hintIdx % activeMeta.hints.size()];
                         hintIdx++;
                     }
@@ -633,6 +653,10 @@ int main() {
                     } else if (Renderer::isInside(cx, cy, 1018.f, 668.f, 105.f, 42.f)) {
                         stepSimulation();
                     } else if (Renderer::isInside(cx, cy, 1136.f, 668.f, 105.f, 42.f)) {
+                        openMission(activeCampaignIdx);
+                    } else if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12 &&
+                               Renderer::isInside(cx, cy, 900.f, 718.f, 223.f, 36.f)) {
+                        level12DfsMode = !level12DfsMode;
                         openMission(activeCampaignIdx);
                     } else if (Renderer::isInside(cx, cy, 860.f, 22.f, 180.f, 38.f) && !activeMeta.hints.empty()) {
                         statusText = "Hint: " + activeMeta.hints[hintIdx % activeMeta.hints.size()];
@@ -779,9 +803,12 @@ int main() {
         // 4. LEVEL PLAY (Graph Canvas + StatePanel + Run/Step/Restart/Hint)
         // =====================================================================
         else if (currentScreen == SCREEN_LEVEL_PLAY) {
-            sf::Text hdr(font, activeMeta.title + "  //  " + activeMeta.conceptText, 20);
+            sf::Text hdr(font, activeMeta.title + "  //  " + activeMeta.conceptText, 18);
+            if (hdr.getLocalBounds().size.x > 805.f) {
+                hdr.setCharacterSize(15);
+            }
             hdr.setFillColor(sf::Color(245, 195, 55));
-            hdr.setPosition({40.f, 22.f});
+            hdr.setPosition({40.f, 24.f});
             window.draw(hdr);
 
             sf::Text obj(font, activeMeta.objective, 13);
@@ -811,10 +838,10 @@ int main() {
             std::string stats = "Algorithm: " + sim.algorithmName +
                                 "\nStep: " + std::to_string(sim.currentStep) + " / " + std::to_string(sim.stepCount) +
                                 "\nVertices (V): " + std::to_string(activeGraph.getVertexCount()) +
-                                "   Edges (E): " + std::to_string(activeGraph.getEdgeCount()) +
-                                "\nMistakes: " + std::to_string(scoreManager.getMistakeCount());
+                                "   Edges (E): " + std::to_string(activeGraph.getEdgeCount());
             if (sim.isRouteMission) {
-                stats += "\nHeat Budget: " + std::to_string(sim.heatCapacity);
+                stats += "\nMistakes: " + std::to_string(scoreManager.getMistakeCount()) +
+                         "\nHeat Budget: " + std::to_string(sim.heatCapacity);
             }
             if (sim.currentStep > 0 && sim.currentStep <= sim.stepCount) {
                 const SimStep& cur = sim.steps[sim.currentStep - 1];
@@ -850,12 +877,19 @@ int main() {
             Renderer::drawButton(window, font, "Run [R]", 900.f, 668.f, 105.f, 42.f,
                                  Renderer::isInside(mx, my, 900.f, 668.f, 105.f, 42.f),
                                  sf::Color(24, 92, 54), sf::Color(75, 225, 130), 14);
-            Renderer::drawButton(window, font, "Step [S]", 1018.f, 668.f, 105.f, 42.f,
+            std::string stepLabel = (sim.stepCount > 0 && sim.currentStep >= sim.stepCount) ? "Submit [S]" : "Step [S]";
+            Renderer::drawButton(window, font, stepLabel, 1018.f, 668.f, 105.f, 42.f,
                                  Renderer::isInside(mx, my, 1018.f, 668.f, 105.f, 42.f),
                                  sf::Color(28, 72, 118), sf::Color(80, 175, 250), 14);
             Renderer::drawButton(window, font, "Restart", 1136.f, 668.f, 105.f, 42.f,
                                  Renderer::isInside(mx, my, 1136.f, 668.f, 105.f, 42.f),
                                  sf::Color(85, 40, 42), sf::Color(220, 95, 95), 14);
+            if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12) {
+                std::string modeLabel = level12DfsMode ? "Mode: DFS [T]" : "Mode: BFS [T]";
+                Renderer::drawButton(window, font, modeLabel, 900.f, 718.f, 223.f, 36.f,
+                                     Renderer::isInside(mx, my, 900.f, 718.f, 223.f, 36.f),
+                                     sf::Color(35, 52, 84), sf::Color(115, 175, 245), 13);
+            }
         }
 
         // =====================================================================
@@ -892,10 +926,10 @@ int main() {
 
             std::string details =
                 "Reference Answer:\n  " + sim.referenceSummary + "\n\n"
-                "Validation & Explanation:\n  " + sim.explanation + "\n\n"
-                "Mistakes: " + std::to_string(scoreManager.getMistakeCount());
+                "Validation & Explanation:\n  " + sim.explanation;
             if (sim.isRouteMission) {
-                details += "   |   Heat Budget: " + std::to_string(sim.heatCapacity);
+                details += "\n\nMistakes: " + std::to_string(scoreManager.getMistakeCount()) +
+                           "   |   Heat Budget: " + std::to_string(sim.heatCapacity);
             }
             sf::Text detTxt(font, details, 16);
             detTxt.setFillColor(sf::Color(215, 225, 242));
