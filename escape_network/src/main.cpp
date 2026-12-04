@@ -12,6 +12,7 @@
 #include "Level5_2.h"
 #include "LevelManager.h"
 #include "Renderer.h"
+#include "SaveManager.h"
 #include "ScoreManager.h"
 #include "StatePanel.h"
 #include "Validator.h"
@@ -154,6 +155,7 @@ struct AppPaths {
     std::filesystem::path exeDir;
     std::filesystem::path repoRoot;
     std::filesystem::path settingsFile;
+    std::filesystem::path saveFile;
 };
 
 struct AppSettings {
@@ -197,6 +199,7 @@ AppPaths resolveAppPaths() {
     }
 
     p.settingsFile = p.repoRoot / "vault_settings.json";
+    p.saveFile = p.repoRoot / "escape_network_save.dat";
     return p;
 }
 
@@ -337,6 +340,79 @@ struct MissionSimulation {
         earnedStars = 0;
         heatCapacity = 0;
         isRouteMission = false;
+    }
+};
+
+// Fixed-capacity player selection tracker (no std::vector, no enum, no globals).
+// Records the player's actual clicked vertices/edges so Validator checks what
+// the player actually selected instead of substituting the reference answer.
+struct PlayerSelection {
+    static const int MAX_SEL = 64;
+    static const int MAX_COLORS = 32;
+    int vertices[MAX_SEL];
+    int vertexCount;
+    int edges[MAX_SEL];
+    int edgeCount;
+    int colors[MAX_COLORS];
+    int colorCount;
+    int pendingEdgeVertex;
+    bool hasSelection;
+    bool hadWrongClick;
+    std::string lastFeedback;
+
+    PlayerSelection() { reset(0); }
+
+    void reset(int numVertices = 0) {
+        vertexCount = 0;
+        edgeCount = 0;
+        colorCount = (numVertices > MAX_COLORS) ? MAX_COLORS : (numVertices < 0 ? 0 : numVertices);
+        for (int i = 0; i < MAX_SEL; ++i) {
+            vertices[i] = -1;
+            edges[i] = -1;
+        }
+        for (int i = 0; i < MAX_COLORS; ++i) {
+            colors[i] = -1;
+        }
+        pendingEdgeVertex = -1;
+        hasSelection = false;
+        hadWrongClick = false;
+        lastFeedback = "";
+    }
+
+    bool containsVertex(int vid) const {
+        for (int i = 0; i < vertexCount; ++i) {
+            if (vertices[i] == vid) return true;
+        }
+        return false;
+    }
+
+    bool containsEdge(int eid) const {
+        for (int i = 0; i < edgeCount; ++i) {
+            if (edges[i] == eid) return true;
+        }
+        return false;
+    }
+
+    void toggleVertex(int vid) {
+        for (int i = 0; i < vertexCount; ++i) {
+            if (vertices[i] == vid) {
+                for (int j = i; j + 1 < vertexCount; ++j) vertices[j] = vertices[j + 1];
+                --vertexCount;
+                return;
+            }
+        }
+        if (vertexCount < MAX_SEL) vertices[vertexCount++] = vid;
+    }
+
+    void toggleEdge(int eid) {
+        for (int i = 0; i < edgeCount; ++i) {
+            if (edges[i] == eid) {
+                for (int j = i; j + 1 < edgeCount; ++j) edges[j] = edges[j + 1];
+                --edgeCount;
+                return;
+            }
+        }
+        if (edgeCount < MAX_SEL) edges[edgeCount++] = eid;
     }
 };
 
@@ -834,6 +910,27 @@ int main(int argc, char** argv) {
         { 52, 5, "5.2 Escape Capacity",     "Edmonds-Karp Max Flow",         false, 0 }
     };
 
+    // Load persisted Deliverable 2 campaign progress (separate from D1's savegame.dat)
+    if (!headlessMode) {
+        EscapeSaveData saved;
+        if (SaveManager::loadFromFile(paths.saveFile.string(), saved)) {
+            for (int i = 0; i < CAMPAIGN_COUNT && i < EscapeSaveData::NUM_MISSIONS; ++i) {
+                campaign[i].completed = saved.completed[i];
+                campaign[i].stars = clampInt(saved.stars[i], 0, 3);
+            }
+        }
+    }
+
+    auto persistCampaignProgress = [&]() {
+        if (headlessMode) return;
+        EscapeSaveData out;
+        for (int i = 0; i < CAMPAIGN_COUNT && i < EscapeSaveData::NUM_MISSIONS; ++i) {
+            out.completed[i] = campaign[i].completed;
+            out.stars[i] = clampInt(campaign[i].stars, 0, 3);
+        }
+        SaveManager::saveToFile(paths.saveFile.string(), out);
+    };
+
     // Preload each mission's JSON metadata via LevelManager for the Campaign Map briefing box
     LevelMetadata campaignMeta[CAMPAIGN_COUNT];
     for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
@@ -854,9 +951,14 @@ int main(int argc, char** argv) {
     Graph activeGraph;
     LevelMetadata activeMeta;
     GraphVisuals activeVisuals;
+    PlayerSelection playerSel;
     int selectedVertexId = -1;
     int hintIdx = 0;
     bool level12DfsMode = false;
+    bool autoRunning = false;
+    bool autoRunFinishPending = false;
+    float autoRunAccum = 0.0f;
+    static const float AUTO_STEP_INTERVAL = 0.50f;
     std::string statusText = "Select a mission from the Campaign Map to begin.";
 
     // Settings panel geometry (centered, matching D1 SCREEN_SETTINGS)
@@ -886,6 +988,31 @@ int main(int argc, char** argv) {
         "4.  EXIT"
     };
 
+    auto configureValidatorForLevel = [&](int levelId) {
+        if (levelId == 11) {
+            validator.configure(11);
+        } else if (levelId == Level1_2::LEVEL_ID) {
+            validator.configure(Level1_2::LEVEL_ID, Level1_2::DEFAULT_START_VERTEX, -1,
+                                level12DfsMode ? Validator::MODE_DFS : Validator::MODE_BFS);
+        } else if (levelId == Level2_1::LEVEL_ID) {
+            validator.configure(Level2_1::LEVEL_ID, Level2_1::DEFAULT_SOURCE_VERTEX, Level2_1::DEFAULT_TARGET_VERTEX);
+        } else if (levelId == Level2_2::LEVEL_ID) {
+            validator.configure(Level2_2::LEVEL_ID, Level2_2::DEFAULT_SOURCE_VERTEX, Level2_2::DEFAULT_TARGET_VERTEX);
+        } else if (levelId == Level3_1::LEVEL_ID) {
+            validator.configure(Level3_1::LEVEL_ID);
+        } else if (levelId == Level3_2::LEVEL_ID) {
+            validator.configure(Level3_2::LEVEL_ID, Level3_2::DEFAULT_START_VERTEX);
+        } else if (levelId == Level4_1::LEVEL_ID) {
+            validator.configure(Level4_1::LEVEL_ID);
+        } else if (levelId == Level4_2::LEVEL_ID) {
+            validator.configure(Level4_2::LEVEL_ID);
+        } else if (levelId == Level5_1::LEVEL_ID) {
+            validator.configure(Level5_1::LEVEL_ID);
+        } else if (levelId == Level5_2::LEVEL_ID) {
+            validator.configure(Level5_2::LEVEL_ID, Level5_2::DEFAULT_SOURCE_VERTEX, Level5_2::DEFAULT_TARGET_VERTEX);
+        }
+    };
+
     auto openMission = [&](int idx) -> bool {
         if (idx < 0 || idx >= CAMPAIGN_COUNT) return false;
         Graph loadedGraph;
@@ -899,17 +1026,146 @@ int main(int argc, char** argv) {
         activeGraph = loadedGraph;
         activeMeta = loadedMeta;
         activeVisuals.resizeFor(activeGraph);
+        playerSel.reset(activeGraph.getVertexCount());
         selectedVertexId = -1;
         hintIdx = 0;
+        autoRunning = false;
+        autoRunFinishPending = false;
+        autoRunAccum = 0.0f;
         scoreManager.reset();
         validator.reset();
         statePanel.reset();
+        configureValidatorForLevel(campaign[idx].levelId);
         buildMissionSimulation(campaign[idx].levelId, activeGraph, validator, scoreManager, sim, level12DfsMode);
         statePanel.setAlgorithm(sim.algorithmName, sim.stepCount);
         statusText = activeMeta.startStatus.empty() ? activeMeta.objective : activeMeta.startStatus;
         currentScreen = SCREEN_LEVEL_PLAY;
         playSfx(missionStartSnd);
         return true;
+    };
+
+    // Validate the player's actual clicked selection (never silently substituting the reference answer).
+    auto evaluatePlayerSubmission = [&]() {
+        if (!playerSel.hasSelection || activeCampaignIdx < 0 || activeCampaignIdx >= CAMPAIGN_COUNT) {
+            return;
+        }
+        const int lid = campaign[activeCampaignIdx].levelId;
+        ValidationResult vr;
+
+        if (lid == 11) {
+            const int n = activeGraph.getVertexCount();
+            bool seen[PlayerSelection::MAX_COLORS];
+            for (int i = 0; i < PlayerSelection::MAX_COLORS; ++i) seen[i] = false;
+            int uniqueCount = 0;
+            bool badVertex = false;
+            for (int i = 0; i < playerSel.vertexCount; ++i) {
+                int v = playerSel.vertices[i];
+                if (v < 0 || v >= n || v >= PlayerSelection::MAX_COLORS) {
+                    badVertex = true;
+                } else if (!seen[v]) {
+                    seen[v] = true;
+                    ++uniqueCount;
+                }
+            }
+            if (badVertex) {
+                vr = ValidationResult{false, "Selected invalid vertex ID"};
+            } else if (uniqueCount < n) {
+                vr = ValidationResult{
+                    false,
+                    "Only inspected " + std::to_string(uniqueCount) + "/" + std::to_string(n) +
+                        " junctions. Inspect every junction before submitting."
+                };
+            } else {
+                GraphSummary gs = Level1_1::getSummary(activeGraph);
+                std::vector<int> summarySeq;
+                summarySeq.push_back(gs.vertexCount);
+                summarySeq.push_back(gs.edgeCount);
+                summarySeq.push_back(gs.connected ? 1 : 0);
+                summarySeq.push_back(gs.hasCycle ? 1 : 0);
+                vr = validator.validateSubmission(activeGraph, summarySeq);
+            }
+        } else if (lid == Level1_2::LEVEL_ID || lid == Level2_1::LEVEL_ID ||
+                   lid == Level2_2::LEVEL_ID || lid == Level4_1::LEVEL_ID) {
+            std::vector<int> seq;
+            for (int i = 0; i < playerSel.vertexCount; ++i) seq.push_back(playerSel.vertices[i]);
+            vr = validator.validateSubmission(activeGraph, seq);
+        } else if (lid == Level3_1::LEVEL_ID || lid == Level3_2::LEVEL_ID) {
+            std::vector<int> seq;
+            for (int i = 0; i < playerSel.edgeCount; ++i) seq.push_back(playerSel.edges[i]);
+            vr = validator.validateSubmission(activeGraph, seq);
+        } else if (lid == Level4_2::LEVEL_ID) {
+            std::vector<int> cols;
+            const int n = activeGraph.getVertexCount();
+            for (int i = 0; i < n && i < PlayerSelection::MAX_COLORS; ++i) {
+                cols.push_back(playerSel.colors[i]);
+            }
+            vr = validator.validateSubmission(activeGraph, cols);
+        } else if (lid == Level5_1::LEVEL_ID) {
+            std::vector<int> packed;
+            packed.push_back(playerSel.edgeCount);
+            for (int i = 0; i < playerSel.edgeCount; ++i) packed.push_back(playerSel.edges[i]);
+            for (int i = 0; i < playerSel.vertexCount; ++i) packed.push_back(playerSel.vertices[i]);
+            vr = validator.validateSubmission(activeGraph, packed);
+        } else if (lid == Level5_2::LEVEL_ID) {
+            if (playerSel.edgeCount <= 0) {
+                vr = ValidationResult{false, "No min-cut edges selected (clicked vertices/edges did not form a valid min-cut)."};
+            } else {
+                double cutCap = 0.0;
+                std::vector<int> cutIds;
+                for (int i = 0; i < playerSel.edgeCount; ++i) {
+                    int eid = playerSel.edges[i];
+                    cutIds.push_back(eid);
+                    const Edge* e = activeGraph.getEdge(eid);
+                    if (e) cutCap += e->capacity;
+                }
+                vr = validator.validateMaxFlow(activeGraph, cutCap, cutIds);
+            }
+        }
+
+        sim.validOutcome = vr.valid;
+        if (!vr.valid) {
+            sim.earnedStars = 0;
+            sim.explanation = "Selection REJECTED: " + vr.message;
+        } else {
+            if (sim.isRouteMission) {
+                double routeCost = 0.0;
+                for (int i = 0; i + 1 < playerSel.vertexCount; ++i) {
+                    int eid = findEdgeBetween(activeGraph, playerSel.vertices[i], playerSel.vertices[i + 1]);
+                    const Edge* ep = (eid >= 0) ? activeGraph.getEdge(eid) : nullptr;
+                    if (ep) routeCost += ep->weight;
+                }
+                int routeHeat = static_cast<int>(std::round(routeCost));
+                if (routeHeat < 0) routeHeat = 0;
+                routeHeat += scoreManager.getHeatUsed();
+                sim.earnedStars = scoreManager.calculateRouteStars(
+                    routeCost, routeCost, routeHeat, sim.heatCapacity, true);
+            } else {
+                sim.earnedStars = scoreManager.calculateNonRouteStars(true, 2);
+            }
+            sim.explanation = "Selection VERIFIED: " + vr.message;
+        }
+    };
+
+    auto finishMission = [&]() {
+        autoRunning = false;
+        autoRunFinishPending = false;
+        autoRunAccum = 0.0f;
+
+        if (playerSel.hasSelection) {
+            evaluatePlayerSubmission();
+        }
+
+        if (activeCampaignIdx >= 0 && activeCampaignIdx < CAMPAIGN_COUNT) {
+            if (sim.validOutcome) {
+                campaign[activeCampaignIdx].completed = true;
+                if (sim.earnedStars > campaign[activeCampaignIdx].stars) {
+                    campaign[activeCampaignIdx].stars = sim.earnedStars;
+                }
+                persistCampaignProgress();
+            }
+        }
+        currentScreen = SCREEN_RESULT;
+        playSfx(sim.validOutcome ? levelCompleteSnd : levelFailSnd);
     };
 
     auto stepSimulation = [&]() {
@@ -920,15 +1176,31 @@ int main(int argc, char** argv) {
                          std::to_string(sim.stepCount) + ": " + sim.steps[sim.currentStep].label;
             sim.currentStep++;
         } else {
-            if (activeCampaignIdx >= 0 && activeCampaignIdx < CAMPAIGN_COUNT) {
-                campaign[activeCampaignIdx].completed = sim.validOutcome;
-                if (sim.earnedStars > campaign[activeCampaignIdx].stars) {
-                    campaign[activeCampaignIdx].stars = sim.earnedStars;
-                }
-            }
-            currentScreen = SCREEN_RESULT;
-            playSfx(sim.validOutcome ? levelCompleteSnd : levelFailSnd);
+            finishMission();
         }
+    };
+
+    auto startAutoRun = [&]() {
+        if (sim.stepCount <= 0) {
+            finishMission();
+            return;
+        }
+        if (autoRunning) return;
+        if (sim.currentStep >= sim.stepCount) {
+            sim.currentStep = 0;
+        }
+        autoRunning = true;
+        autoRunFinishPending = false;
+        autoRunAccum = 0.0f;
+        // Advance the first step immediately for instant visual feedback
+        applySimStepToVisuals(sim, sim.currentStep, activeVisuals);
+        statusText = "Running " + std::to_string(sim.currentStep + 1) + "/" +
+                     std::to_string(sim.stepCount) + ": " + sim.steps[sim.currentStep].label;
+        sim.currentStep++;
+        if (sim.currentStep >= sim.stepCount) {
+            autoRunFinishPending = true;
+        }
+        playSfx(campaignClickSnd);
     };
 
     auto runToCompletion = [&]() {
@@ -936,14 +1208,317 @@ int main(int argc, char** argv) {
             sim.currentStep = sim.stepCount;
             applySimStepToVisuals(sim, sim.stepCount - 1, activeVisuals);
         }
-        if (activeCampaignIdx >= 0 && activeCampaignIdx < CAMPAIGN_COUNT) {
-            campaign[activeCampaignIdx].completed = sim.validOutcome;
-            if (sim.earnedStars > campaign[activeCampaignIdx].stars) {
-                campaign[activeCampaignIdx].stars = sim.earnedStars;
+        finishMission();
+    };
+
+    // Capture the player's actual vertex/edge clicks and validate immediately without
+    // silently correcting wrong choices.
+    auto handleCanvasClick = [&](float cx, float cy) {
+        if (activeCampaignIdx < 0 || activeCampaignIdx >= CAMPAIGN_COUNT) return;
+        const int lid = campaign[activeCampaignIdx].levelId;
+
+        int hitV = renderer.hitTestVertex(activeGraph, cx, cy, 40.f, 110.f);
+        int hitE = (hitV < 0) ? renderer.hitTestEdge(activeGraph, cx, cy, 40.f, 110.f) : -1;
+        if (hitV < 0 && hitE < 0) return;
+
+        autoRunning = false;
+        autoRunFinishPending = false;
+        autoRunAccum = 0.0f;
+
+        if (!playerSel.hasSelection) {
+            activeVisuals.resizeFor(activeGraph);
+            playerSel.hasSelection = true;
+        }
+
+        // Edge-first missions: 3.1 (Kruskal), 3.2 (Prim)
+        if (lid == Level3_1::LEVEL_ID || lid == Level3_2::LEVEL_ID) {
+            int chosenEdge = hitE;
+            if (chosenEdge < 0 && hitV >= 0) {
+                selectedVertexId = hitV;
+                if (playerSel.pendingEdgeVertex < 0) {
+                    playerSel.pendingEdgeVertex = hitV;
+                    if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                        activeVisuals.vertexStates[hitV] = VS_CURRENT;
+                    }
+                    statusText = "Selected endpoint [" + std::to_string(hitV) + "]. Click a second vertex or click an edge directly.";
+                    playSfx(campaignClickSnd);
+                    return;
+                } else {
+                    int prevV = playerSel.pendingEdgeVertex;
+                    playerSel.pendingEdgeVertex = -1;
+                    chosenEdge = findEdgeBetween(activeGraph, prevV, hitV);
+                    if (chosenEdge < 0) {
+                        scoreManager.recordMistake();
+                        playerSel.hadWrongClick = true;
+                        if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                            activeVisuals.vertexStates[hitV] = VS_REJECTED;
+                        }
+                        statusText = "WRONG: No edge exists between vertex " + std::to_string(prevV) +
+                                     " and vertex " + std::to_string(hitV) + ".";
+                        playerSel.lastFeedback = statusText;
+                        playSfx(levelFailSnd);
+                        return;
+                    }
+                }
+            }
+            if (chosenEdge >= 0) {
+                if (playerSel.edgeCount < PlayerSelection::MAX_SEL) {
+                    playerSel.edges[playerSel.edgeCount++] = chosenEdge;
+                }
+                ValidationResult stepRes = validator.validateStep(activeGraph, chosenEdge);
+                const Edge* ep = activeGraph.getEdge(chosenEdge);
+                if (stepRes.valid) {
+                    if (activeVisuals.edgeStates && chosenEdge < activeVisuals.edgeCount) {
+                        activeVisuals.edgeStates[chosenEdge] = VS_ACCEPTED;
+                    }
+                    if (ep && activeVisuals.vertexStates) {
+                        if (ep->from < activeVisuals.vertexCount) activeVisuals.vertexStates[ep->from] = VS_ACCEPTED;
+                        if (ep->to < activeVisuals.vertexCount) activeVisuals.vertexStates[ep->to] = VS_ACCEPTED;
+                    }
+                    statusText = stepRes.message;
+                    playerSel.lastFeedback = statusText;
+                    playSfx(campaignClickSnd);
+                } else {
+                    scoreManager.recordMistake();
+                    playerSel.hadWrongClick = true;
+                    if (activeVisuals.edgeStates && chosenEdge < activeVisuals.edgeCount) {
+                        activeVisuals.edgeStates[chosenEdge] = VS_REJECTED;
+                    }
+                    statusText = "WRONG: " + stepRes.message;
+                    playerSel.lastFeedback = statusText;
+                    playSfx(levelFailSnd);
+                }
+            }
+            return;
+        }
+
+        // Level 4.2: Bipartite 2-Colouring (click vertex to toggle Team A / Team B)
+        if (lid == Level4_2::LEVEL_ID && hitV >= 0) {
+            selectedVertexId = hitV;
+            if (hitV < PlayerSelection::MAX_COLORS) {
+                playerSel.colors[hitV] = (playerSel.colors[hitV] == 0) ? 1 : 0;
+                int c = playerSel.colors[hitV];
+                if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                    activeVisuals.vertexStates[hitV] = (c == 0) ? VS_FRONTIER : VS_ACCEPTED;
+                }
+                // Check for monochromatic edge conflicts
+                bool conflict = false;
+                const int eCount = activeGraph.getEdgeCount();
+                for (int ei = 0; ei < eCount; ++ei) {
+                    const Edge* ep = activeGraph.getEdge(ei);
+                    if (!ep) continue;
+                    int cu = (ep->from < PlayerSelection::MAX_COLORS) ? playerSel.colors[ep->from] : -1;
+                    int cv = (ep->to < PlayerSelection::MAX_COLORS) ? playerSel.colors[ep->to] : -1;
+                    if (cu >= 0 && cv >= 0 && cu == cv) {
+                        if (activeVisuals.edgeStates && ei < activeVisuals.edgeCount) {
+                            activeVisuals.edgeStates[ei] = VS_REJECTED;
+                        }
+                        if (ep->from == hitV || ep->to == hitV) conflict = true;
+                    } else if (activeVisuals.edgeStates && ei < activeVisuals.edgeCount) {
+                        activeVisuals.edgeStates[ei] = (cu >= 0 && cv >= 0) ? VS_ACCEPTED : VS_UNVISITED;
+                    }
+                }
+                if (conflict) {
+                    scoreManager.recordMistake();
+                    playerSel.hadWrongClick = true;
+                    statusText = "WRONG: Vertex " + std::to_string(hitV) +
+                                 " conflicts with an adjacent vertex in the same team!";
+                    playerSel.lastFeedback = statusText;
+                    playSfx(levelFailSnd);
+                } else {
+                    statusText = "Assigned vertex " + std::to_string(hitV) + " to " +
+                                 (c == 0 ? "Team A (Blue)" : "Team B (Green)") +
+                                 ". Click again to switch team, or Submit [S].";
+                    playerSel.lastFeedback = statusText;
+                    playSfx(campaignClickSnd);
+                }
+            }
+            return;
+        }
+
+        // Level 5.1: Bridges (edge click) & Articulation Points (vertex click)
+        if (lid == Level5_1::LEVEL_ID) {
+            WeakPointReport rep = Level5_1::analyzeWeakPoints(activeGraph);
+            if (hitV >= 0) {
+                selectedVertexId = hitV;
+                playerSel.toggleVertex(hitV);
+                bool nowSelected = playerSel.containsVertex(hitV);
+                bool isAp = false;
+                for (std::size_t i = 0; i < rep.articulationPoints.size(); ++i) {
+                    if (rep.articulationPoints[i] == hitV) isAp = true;
+                }
+                if (!nowSelected) {
+                    if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                        activeVisuals.vertexStates[hitV] = VS_UNVISITED;
+                    }
+                    statusText = "Deselected vertex " + std::to_string(hitV) + ".";
+                    playSfx(campaignClickSnd);
+                } else if (isAp) {
+                    if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                        activeVisuals.vertexStates[hitV] = VS_ACCEPTED;
+                    }
+                    statusText = "Selected articulation point vertex " + std::to_string(hitV) + ".";
+                    playerSel.lastFeedback = statusText;
+                    playSfx(campaignClickSnd);
+                } else {
+                    scoreManager.recordMistake();
+                    playerSel.hadWrongClick = true;
+                    if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                        activeVisuals.vertexStates[hitV] = VS_REJECTED;
+                    }
+                    statusText = "WRONG: Vertex " + std::to_string(hitV) + " is NOT an articulation point.";
+                    playerSel.lastFeedback = statusText;
+                    playSfx(levelFailSnd);
+                }
+            } else if (hitE >= 0) {
+                playerSel.toggleEdge(hitE);
+                bool nowSelected = playerSel.containsEdge(hitE);
+                bool isBr = false;
+                for (std::size_t i = 0; i < rep.bridges.size(); ++i) {
+                    if (rep.bridges[i].id == hitE) isBr = true;
+                }
+                if (!nowSelected) {
+                    if (activeVisuals.edgeStates && hitE < activeVisuals.edgeCount) {
+                        activeVisuals.edgeStates[hitE] = VS_UNVISITED;
+                    }
+                    statusText = "Deselected edge " + std::to_string(hitE) + ".";
+                    playSfx(campaignClickSnd);
+                } else if (isBr) {
+                    if (activeVisuals.edgeStates && hitE < activeVisuals.edgeCount) {
+                        activeVisuals.edgeStates[hitE] = VS_ACCEPTED;
+                    }
+                    statusText = "Selected bridge edge " + std::to_string(hitE) + ".";
+                    playerSel.lastFeedback = statusText;
+                    playSfx(campaignClickSnd);
+                } else {
+                    scoreManager.recordMistake();
+                    playerSel.hadWrongClick = true;
+                    if (activeVisuals.edgeStates && hitE < activeVisuals.edgeCount) {
+                        activeVisuals.edgeStates[hitE] = VS_REJECTED;
+                    }
+                    statusText = "WRONG: Edge " + std::to_string(hitE) + " is NOT a bridge.";
+                    playerSel.lastFeedback = statusText;
+                    playSfx(levelFailSnd);
+                }
+            }
+            return;
+        }
+
+        // Level 5.2: Escape Capacity (min-cut edge selection)
+        if (lid == Level5_2::LEVEL_ID) {
+            if (hitE >= 0) {
+                playerSel.toggleEdge(hitE);
+                bool nowSelected = playerSel.containsEdge(hitE);
+                const Edge* ep = activeGraph.getEdge(hitE);
+                if (activeVisuals.edgeStates && hitE < activeVisuals.edgeCount) {
+                    activeVisuals.edgeStates[hitE] = nowSelected ? VS_CURRENT : VS_UNVISITED;
+                    if (activeVisuals.edgeFlow) {
+                        activeVisuals.edgeFlow[hitE] = (nowSelected && ep) ? ep->capacity : 0.0;
+                    }
+                }
+                statusText = (nowSelected ? "Selected min-cut edge " : "Deselected edge ") +
+                             std::to_string(hitE) + " (total selected: " + std::to_string(playerSel.edgeCount) + ").";
+                playerSel.lastFeedback = statusText;
+                playSfx(campaignClickSnd);
+            } else if (hitV >= 0) {
+                selectedVertexId = hitV;
+                if (playerSel.vertexCount < PlayerSelection::MAX_SEL) {
+                    playerSel.vertices[playerSel.vertexCount++] = hitV;
+                }
+                if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                    activeVisuals.vertexStates[hitV] = VS_CURRENT;
+                }
+                statusText = "Selected vertex [" + std::to_string(hitV) + "]. Click edges to mark the min-cut, then Submit [S].";
+                playerSel.lastFeedback = statusText;
+                playSfx(campaignClickSnd);
+            }
+            return;
+        }
+
+        // Vertex-sequence missions: 1.1, 1.2, 2.1, 2.2, 4.1
+        if (hitV < 0) return;
+        selectedVertexId = hitV;
+
+        if (lid == 11) {
+            if (playerSel.vertexCount < PlayerSelection::MAX_SEL) {
+                playerSel.vertices[playerSel.vertexCount++] = hitV;
+            }
+            if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                activeVisuals.vertexStates[hitV] = VS_ACCEPTED;
+            }
+            const Vertex* vPtr = activeGraph.getVertex(hitV);
+            const auto& nbrs = activeGraph.getNeighbors(hitV);
+            statusText = "Inspected [" + std::to_string(hitV) + "] " +
+                         (vPtr ? vPtr->label : "") +
+                         " | Degree/Neighbors: " + std::to_string(nbrs.size());
+            playerSel.lastFeedback = statusText;
+            playSfx(campaignClickSnd);
+        } else if (lid == Level4_1::LEVEL_ID) {
+            bool duplicate = playerSel.containsVertex(hitV);
+            bool prereqsMet = true;
+            const int eCount = activeGraph.getEdgeCount();
+            for (int ei = 0; ei < eCount; ++ei) {
+                const Edge* ep = activeGraph.getEdge(ei);
+                if (ep && ep->directed && ep->to == hitV && !playerSel.containsVertex(ep->from)) {
+                    prereqsMet = false;
+                    break;
+                }
+            }
+            if (playerSel.vertexCount < PlayerSelection::MAX_SEL) {
+                playerSel.vertices[playerSel.vertexCount++] = hitV;
+            }
+            if (duplicate || !prereqsMet) {
+                scoreManager.recordMistake();
+                playerSel.hadWrongClick = true;
+                if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                    activeVisuals.vertexStates[hitV] = VS_REJECTED;
+                }
+                statusText = duplicate
+                    ? ("WRONG: Vertex " + std::to_string(hitV) + " was already scheduled.")
+                    : ("WRONG: Vertex " + std::to_string(hitV) + " has unsatisfied prerequisite dependencies!");
+                playerSel.lastFeedback = statusText;
+                playSfx(levelFailSnd);
+            } else {
+                if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                    activeVisuals.vertexStates[hitV] = VS_ACCEPTED;
+                }
+                statusText = "Scheduled task vertex " + std::to_string(hitV) +
+                             " (" + std::to_string(playerSel.vertexCount) + "/" +
+                             std::to_string(activeGraph.getVertexCount()) + ").";
+                playerSel.lastFeedback = statusText;
+                playSfx(campaignClickSnd);
+            }
+        } else {
+            // Levels 1.2 (BFS/DFS), 2.1 (Dijkstra), 2.2 (Bellman-Ford)
+            if (playerSel.vertexCount < PlayerSelection::MAX_SEL) {
+                playerSel.vertices[playerSel.vertexCount++] = hitV;
+            }
+            ValidationResult stepRes = validator.validateStep(activeGraph, hitV);
+            if (stepRes.valid) {
+                if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                    activeVisuals.vertexStates[hitV] = VS_ACCEPTED;
+                }
+                if ((lid == Level2_1::LEVEL_ID || lid == Level2_2::LEVEL_ID) && playerSel.vertexCount >= 2) {
+                    int prevV = playerSel.vertices[playerSel.vertexCount - 2];
+                    int eid = findEdgeBetween(activeGraph, prevV, hitV);
+                    if (eid >= 0 && activeVisuals.edgeStates && eid < activeVisuals.edgeCount) {
+                        activeVisuals.edgeStates[eid] = VS_ACCEPTED;
+                    }
+                }
+                statusText = stepRes.message;
+                playerSel.lastFeedback = statusText;
+                playSfx(campaignClickSnd);
+            } else {
+                scoreManager.recordMistake();
+                playerSel.hadWrongClick = true;
+                if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
+                    activeVisuals.vertexStates[hitV] = VS_REJECTED;
+                }
+                statusText = "WRONG: " + stepRes.message;
+                playerSel.lastFeedback = statusText;
+                playSfx(levelFailSnd);
             }
         }
-        currentScreen = SCREEN_RESULT;
-        playSfx(sim.validOutcome ? levelCompleteSnd : levelFailSnd);
     };
 
     // Shared frame renderer (used by both live window loop and headless screenshot capture)
@@ -981,32 +1556,36 @@ int main(int argc, char** argv) {
             target.draw(screenBorder);
 
             // Top-left title: "ESCAPE" (#00FF41) + "NETWORK" (#FFFFFF)
-            const float titleX = 100.f;
-            const float titleY = 96.f;
-            const float escapeAdv = measureAdvanceWidth(menuFont, "ESCAPE ", 64, true);
+            // Scaled proportionally to D1's 64pt on 1600x900 (64 * 1280 / 1600 = 51.2 -> 52pt)
+            // so rendered size matches D1's "VAULT HEIST" without overflowing on the right.
+            const unsigned int titleSize = 52;
+            const float titleX = 80.f;
+            const float titleY = 86.f;
+            const float escapeAdv = measureAdvanceWidth(menuFont, "ESCAPE ", titleSize, true);
 
-            sf::Text titleWord1(menuFont, "ESCAPE", 64);
+            sf::Text titleWord1(menuFont, "ESCAPE", titleSize);
             titleWord1.setStyle(sf::Text::Bold);
             titleWord1.setFillColor(menuBright);
             titleWord1.setPosition({titleX, titleY});
             target.draw(titleWord1);
 
-            sf::Text titleWord2(menuFont, "NETWORK", 64);
+            sf::Text titleWord2(menuFont, "NETWORK", titleSize);
             titleWord2.setStyle(sf::Text::Bold);
             titleWord2.setFillColor(sf::Color::White);
             titleWord2.setPosition({titleX + escapeAdv, titleY});
             target.draw(titleWord2);
 
             // Subtle accent line under title
-            sf::RectangleShape titleLine({540.f, 1.5f});
-            titleLine.setPosition({titleX, titleY + 86.f});
+            const float totalTitleW = escapeAdv + measureAdvanceWidth(menuFont, "NETWORK", titleSize, true);
+            sf::RectangleShape titleLine({totalTitleW, 1.5f});
+            titleLine.setPosition({titleX, titleY + 72.f});
             titleLine.setFillColor(sf::Color(0, 255, 65, 160));
             target.draw(titleLine);
 
             // Subtitle below title
             sf::Text sub(menuFont, "VAULT HEIST  .  5 ACTS  .  10 MISSIONS", 15);
             sub.setFillColor(sf::Color(255, 210, 40));
-            sub.setPosition({titleX, titleY + 100.f});
+            sub.setPosition({titleX, titleY + 86.f});
             target.draw(sub);
 
             // Top-right corner: "SECURE SYSTEM ▪"
@@ -1366,11 +1945,6 @@ int main(int argc, char** argv) {
                                        false);
 
             Renderer::drawSplitTitle(target, menuFont, "ESCAPE ", "NETWORK", 26, 44.f, 26.f, false);
-
-            sf::Text mapSub(menuFont, "//  CAMPAIGN MAP", 18);
-            mapSub.setFillColor(d1Gold());
-            mapSub.setPosition({360.f, 32.f});
-            target.draw(mapSub);
 
             Renderer::drawButton(target, menuFont, "Back to Menu [Esc]",
                                  1010.f, 24.f, 220.f, 38.f,
@@ -1733,11 +2307,29 @@ int main(int argc, char** argv) {
                                 "\nStep: " + std::to_string(sim.currentStep) + " / " + std::to_string(sim.stepCount) +
                                 "\nVertices (V): " + std::to_string(activeGraph.getVertexCount()) +
                                 "   Edges (E): " + std::to_string(activeGraph.getEdgeCount());
-            if (sim.isRouteMission) {
-                stats += "\nMistakes: " + std::to_string(scoreManager.getMistakeCount()) +
-                         "\nHeat Budget: " + std::to_string(sim.heatCapacity);
+            if (sim.isRouteMission || scoreManager.getMistakeCount() > 0) {
+                stats += "\nMistakes: " + std::to_string(scoreManager.getMistakeCount());
             }
-            if (sim.currentStep > 0 && sim.currentStep <= sim.stepCount) {
+            if (sim.isRouteMission) {
+                stats += "\nHeat Budget: " + std::to_string(sim.heatCapacity);
+            }
+            if (playerSel.hasSelection) {
+                stats += "\n\n[Your Selection]";
+                if (playerSel.vertexCount > 0) {
+                    stats += "\nVertices: " + joinInts(playerSel.vertices, playerSel.vertexCount, " -> ");
+                }
+                if (playerSel.edgeCount > 0) {
+                    stats += "\nEdges: " + joinInts(playerSel.edges, playerSel.edgeCount, ", ");
+                }
+                if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == Level4_2::LEVEL_ID) {
+                    int assigned = 0;
+                    for (int i = 0; i < playerSel.colorCount; ++i) {
+                        if (playerSel.colors[i] >= 0) ++assigned;
+                    }
+                    stats += "\nAssigned: " + std::to_string(assigned) + " / " + std::to_string(playerSel.colorCount);
+                }
+                stats += "\nPress [S] / Submit to validate";
+            } else if (sim.currentStep > 0 && sim.currentStep <= sim.stepCount) {
                 const SimStep& cur = sim.steps[sim.currentStep - 1];
                 stats += "\n\n[Current State]\n" + cur.label + "\n" + cur.detail;
             }
@@ -1759,19 +2351,21 @@ int main(int argc, char** argv) {
             Renderer::drawPanel(target, 40.f, 650.f, 1205.f, 120.f,
                                 d1PanelFill(), sf::Color(0, 255, 65, 180), 1.5f, true, 10.f, 2.5f);
             sf::Text stTxt(bodyFont, statusText, 15);
-            stTxt.setFillColor(d1Gold());
+            stTxt.setFillColor(playerSel.hadWrongClick && statusText.rfind("WRONG:", 0) == 0 ? d1Red() : d1Gold());
             stTxt.setPosition({62.f, 672.f});
             target.draw(stTxt);
 
-            sf::Text ctTxt(bodyFont, "[R] Run  |  [Space/S] Step  |  [Backspace] Restart  |  [H] Hint  |  [Esc] Map", 13);
+            sf::Text ctTxt(bodyFont, "[R] Run  |  [Space/S] Step/Submit  |  [Backspace] Restart  |  [H] Hint  |  [Esc] Map", 13);
             ctTxt.setFillColor(d1GreenSubtle());
             ctTxt.setPosition({62.f, 722.f});
             target.draw(ctTxt);
 
-            Renderer::drawButton(target, menuFont, "Run [R]", 900.f, 668.f, 105.f, 42.f,
-                                 Renderer::isInside(mx, my, 900.f, 668.f, 105.f, 42.f),
+            std::string runLabel = autoRunning ? "Running..." : "Run [R]";
+            Renderer::drawButton(target, menuFont, runLabel, 900.f, 668.f, 105.f, 42.f,
+                                 autoRunning || Renderer::isInside(mx, my, 900.f, 668.f, 105.f, 42.f),
                                  sf::Color(10, 52, 22, 235), d1Green(), 12);
-            std::string stepLabel = (sim.stepCount > 0 && sim.currentStep >= sim.stepCount) ? "Submit [S]" : "Step [S]";
+            std::string stepLabel = (playerSel.hasSelection || (sim.stepCount > 0 && sim.currentStep >= sim.stepCount))
+                ? "Submit [S]" : "Step [S]";
             Renderer::drawButton(target, menuFont, stepLabel, 1018.f, 668.f, 105.f, 42.f,
                                  Renderer::isInside(mx, my, 1018.f, 668.f, 105.f, 42.f),
                                  sf::Color(8, 34, 48, 235), sf::Color(56, 189, 248), 12);
@@ -1949,19 +2543,28 @@ int main(int argc, char** argv) {
     sf::RenderWindow window;
     auto configureWindow = [&](bool fullscreen) {
         if (fullscreen) {
-            window.create(sf::VideoMode::getDesktopMode(), "Vault Heist: The Escape Network", sf::State::Fullscreen);
+            window.create(sf::VideoMode::getDesktopMode(), "Vault Heist: The Escape Network",
+                          sf::Style::Default, sf::State::Fullscreen);
         } else {
-            window.create(sf::VideoMode({WIN_W, WIN_H}), "Vault Heist: The Escape Network", sf::State::Windowed);
+            window.create(sf::VideoMode({WIN_W, WIN_H}), "Vault Heist: The Escape Network",
+                          sf::Style::Default, sf::State::Windowed);
+            sf::Vector2i wp = window.getPosition();
+            if (wp.x < 0 || wp.y < 0) {
+                window.setPosition({wp.x < 0 ? 0 : wp.x, wp.y < 0 ? 0 : wp.y});
+            }
         }
         window.setFramerateLimit(60);
         sf::View logicalView(sf::FloatRect({0.f, 0.f}, {static_cast<float>(WIN_W), static_cast<float>(WIN_H)}));
         window.setView(logicalView);
     };
-    configureWindow(settings.fullscreen);
+    // Always launch windowed with OS title bar & minimize/close buttons (matching Vault_Heist.exe).
+    settings.fullscreen = false;
+    configureWindow(false);
 
     bool draggingVolume = false;
     int lastHoverId = -1;
     int lastHoverScreen = currentScreen;
+    sf::Clock frameClock;
 
     auto updateVolumeFromX = [&](float x) {
         float t = clampFloat((x - volSliderX) / volSliderW, 0.f, 1.f);
@@ -1974,6 +2577,28 @@ int main(int argc, char** argv) {
     };
 
     while (window.isOpen()) {
+        float dt = frameClock.restart().asSeconds();
+        if (dt > 0.1f) dt = 0.1f;
+
+        if (currentScreen == SCREEN_LEVEL_PLAY && autoRunning) {
+            autoRunAccum += dt;
+            if (autoRunAccum >= AUTO_STEP_INTERVAL) {
+                autoRunAccum -= AUTO_STEP_INTERVAL;
+                if (autoRunFinishPending || sim.currentStep >= sim.stepCount) {
+                    finishMission();
+                } else {
+                    applySimStepToVisuals(sim, sim.currentStep, activeVisuals);
+                    statusText = "Running " + std::to_string(sim.currentStep + 1) + "/" +
+                                 std::to_string(sim.stepCount) + ": " + sim.steps[sim.currentStep].label;
+                    sim.currentStep++;
+                    if (sim.currentStep >= sim.stepCount) {
+                        autoRunFinishPending = true;
+                    }
+                    playSfx(campaignClickSnd);
+                }
+            }
+        }
+
         sf::Vector2f mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
         float mx = mousePos.x;
         float my = mousePos.y;
@@ -2009,6 +2634,8 @@ int main(int argc, char** argv) {
             if (const auto* kp = event->getIf<sf::Event::KeyPressed>()) {
                 if (kp->code == sf::Keyboard::Key::Escape) {
                     draggingVolume = false;
+                    autoRunning = false;
+                    autoRunFinishPending = false;
                     if (currentScreen == SCREEN_LEVEL_PLAY || currentScreen == SCREEN_RESULT) {
                         playSfx(escSnd);
                         currentScreen = SCREEN_CAMPAIGN_MAP;
@@ -2059,10 +2686,17 @@ int main(int argc, char** argv) {
                         saveAppSettings(paths.settingsFile, settings);
                     }
                 } else if (currentScreen == SCREEN_LEVEL_PLAY) {
-                    if (kp->code == sf::Keyboard::Key::R) runToCompletion();
-                    else if (kp->code == sf::Keyboard::Key::Space || kp->code == sf::Keyboard::Key::S) {
-                        playSfx(campaignClickSnd);
-                        stepSimulation();
+                    if (kp->code == sf::Keyboard::Key::R) {
+                        startAutoRun();
+                    } else if (kp->code == sf::Keyboard::Key::Space || kp->code == sf::Keyboard::Key::S) {
+                        autoRunning = false;
+                        autoRunFinishPending = false;
+                        if (playerSel.hasSelection) {
+                            finishMission();
+                        } else {
+                            playSfx(campaignClickSnd);
+                            stepSimulation();
+                        }
                     } else if (kp->code == sf::Keyboard::Key::Backspace) {
                         openMission(activeCampaignIdx);
                     } else if (kp->code == sf::Keyboard::Key::T && activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12) {
@@ -2135,13 +2769,21 @@ int main(int argc, char** argv) {
                     }
                 } else if (currentScreen == SCREEN_LEVEL_PLAY) {
                     if (Renderer::isInside(cx, cy, 1060.f, 22.f, 185.f, 38.f)) {
+                        autoRunning = false;
+                        autoRunFinishPending = false;
                         playSfx(escSnd);
                         currentScreen = SCREEN_CAMPAIGN_MAP;
                     } else if (Renderer::isInside(cx, cy, 900.f, 668.f, 105.f, 42.f)) {
-                        runToCompletion();
+                        startAutoRun();
                     } else if (Renderer::isInside(cx, cy, 1018.f, 668.f, 105.f, 42.f)) {
-                        playSfx(campaignClickSnd);
-                        stepSimulation();
+                        autoRunning = false;
+                        autoRunFinishPending = false;
+                        if (playerSel.hasSelection) {
+                            finishMission();
+                        } else {
+                            playSfx(campaignClickSnd);
+                            stepSimulation();
+                        }
                     } else if (Renderer::isInside(cx, cy, 1136.f, 668.f, 105.f, 42.f)) {
                         openMission(activeCampaignIdx);
                     } else if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12 &&
@@ -2153,20 +2795,7 @@ int main(int argc, char** argv) {
                         statusText = "Hint: " + activeMeta.hints[hintIdx % activeMeta.hints.size()];
                         hintIdx++;
                     } else {
-                        int hitV = renderer.hitTestVertex(activeGraph, cx, cy, 40.f, 110.f);
-                        if (hitV >= 0) {
-                            playSfx(campaignClickSnd);
-                            selectedVertexId = hitV;
-                            activeVisuals.resizeFor(activeGraph);
-                            if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
-                                activeVisuals.vertexStates[hitV] = VS_CURRENT;
-                            }
-                            const Vertex* vPtr = activeGraph.getVertex(hitV);
-                            const auto& nbrs = activeGraph.getNeighbors(hitV);
-                            statusText = "Inspected [" + std::to_string(hitV) + "] " +
-                                         (vPtr ? vPtr->label : "") +
-                                         " | Degree/Neighbors: " + std::to_string(nbrs.size());
-                        }
+                        handleCanvasClick(cx, cy);
                     }
                 } else if (currentScreen == SCREEN_RESULT) {
                     if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f - 235.f, 566.f, 215.f, 48.f)) {

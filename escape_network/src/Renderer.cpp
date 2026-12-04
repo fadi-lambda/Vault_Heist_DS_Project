@@ -199,12 +199,23 @@ void Renderer::drawGraph(sf::RenderTarget& target,
         idTxt.setPosition({vx, vy});
         target.draw(idTxt);
 
-        // Vertex label below circle
+        // Vertex label consistently ABOVE circle (with dark backdrop pill to prevent edge overlap)
         sf::Text lblTxt(font, v.label, 12);
-        lblTxt.setFillColor(sf::Color(218, 238, 224));
+        lblTxt.setFillColor(sf::Color(224, 244, 232));
         auto lb = lblTxt.getLocalBounds();
-        lblTxt.setOrigin({lb.position.x + lb.size.x * 0.5f, lb.position.y});
-        lblTxt.setPosition({vx, vy + nodeRadius + 6.f});
+        const float lblBottomY = vy - nodeRadius - 11.f;
+        const float lblCenterY = lblBottomY - lb.size.y * 0.5f;
+
+        sf::RectangleShape lblBg({lb.size.x + 10.f, lb.size.y + 6.f});
+        lblBg.setOrigin({lblBg.getSize().x * 0.5f, lblBg.getSize().y * 0.5f});
+        lblBg.setPosition({vx, lblCenterY});
+        lblBg.setFillColor(sf::Color(6, 14, 10, 220));
+        lblBg.setOutlineThickness(1.f);
+        lblBg.setOutlineColor(sf::Color(0, 255, 65, 65));
+        target.draw(lblBg);
+
+        lblTxt.setOrigin({lb.position.x + lb.size.x * 0.5f, lb.position.y + lb.size.y * 0.5f});
+        lblTxt.setPosition({vx, lblCenterY});
         target.draw(lblTxt);
 
         // Non-colour secondary symbol badge on top-right
@@ -243,6 +254,57 @@ int Renderer::hitTestVertex(const Graph& graph,
         }
     }
     return -1;
+}
+
+int Renderer::hitTestEdge(const Graph& graph,
+                          float mx,
+                          float my,
+                          float canvasX,
+                          float canvasY,
+                          float tolerance) const {
+    const int eCount = graph.getEdgeCount();
+    int bestEdge = -1;
+    float bestDistSq = tolerance * tolerance;
+
+    for (int i = 0; i < eCount; ++i) {
+        const Edge* ePtr = graph.getEdge(i);
+        if (!ePtr) continue;
+        const Vertex* u = graph.getVertex(ePtr->from);
+        const Vertex* v = graph.getVertex(ePtr->to);
+        if (!u || !v) continue;
+
+        float x1 = canvasX + u->x;
+        float y1 = canvasY + u->y;
+        float x2 = canvasX + v->x;
+        float y2 = canvasY + v->y;
+
+        float dx = x2 - x1;
+        float dy = y2 - y1;
+        float lenSq = dx * dx + dy * dy;
+        if (lenSq < 1e-4f) continue;
+
+        float t = ((mx - x1) * dx + (my - y1) * dy) / lenSq;
+        if (t < 0.0f) t = 0.0f;
+        if (t > 1.0f) t = 1.0f;
+        float px = x1 + t * dx;
+        float py = y1 + t * dy;
+        float distSq = (mx - px) * (mx - px) + (my - py) * (my - py);
+        if (distSq <= bestDistSq) {
+            bestDistSq = distSq;
+            bestEdge = ePtr->id;
+        }
+
+        // Also allow clicking the offset weight/capacity pill
+        float len = std::sqrt(lenSq);
+        float ux = dx / len;
+        float uy = dy / len;
+        float midX = (x1 + x2) * 0.5f - uy * 14.f;
+        float midY = (y1 + y2) * 0.5f + ux * 14.f;
+        if (mx >= midX - 24.f && mx <= midX + 24.f && my >= midY - 11.f && my <= midY + 11.f) {
+            return ePtr->id;
+        }
+    }
+    return bestEdge;
 }
 
 void Renderer::drawCornerAccents(sf::RenderTarget& target,

@@ -139,7 +139,14 @@ int main() {
     const VaultLauncher::LauncherPaths paths = VaultLauncher::resolvePaths();
     int volumePct = VaultLauncher::loadVolumeSetting(paths.settingsFile, 35);
 
-    sf::RenderWindow window(sf::VideoMode({W, H}), "Vault Heist: Launcher");
+    sf::RenderWindow window(sf::VideoMode({W, H}), "Vault Heist: Launcher",
+                            sf::Style::Default, sf::State::Windowed);
+    {
+        sf::Vector2i wp = window.getPosition();
+        if (wp.x < 0 || wp.y < 0) {
+            window.setPosition({wp.x < 0 ? 0 : wp.x, wp.y < 0 ? 0 : wp.y});
+        }
+    }
     window.setFramerateLimit(60);
 
     // Fonts (same files as Vault_Heist)

@@ -94,6 +94,14 @@ public:
                       float canvasY,
                       float radius = 24.f) const;
 
+    // Returns edge id under mouse (mx, my), or -1 if none
+    int hitTestEdge(const Graph& graph,
+                    float mx,
+                    float my,
+                    float canvasX,
+                    float canvasY,
+                    float tolerance = 12.f) const;
+
     // D1-matching corner accent brackets (exact 8-rect pattern from Vault_Heist run_render.inc)
     static void drawCornerAccents(sf::RenderTarget& target,
                                   float x, float y, float w, float h,

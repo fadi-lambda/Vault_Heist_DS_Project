@@ -17,6 +17,7 @@ add_executable(EscapeNetwork_Tests
     ${PROJECT_SOURCE_DIR}/escape_network/src/StatePanel.cpp
     ${PROJECT_SOURCE_DIR}/escape_network/src/Json.cpp
     ${PROJECT_SOURCE_DIR}/escape_network/src/LevelManager.cpp
+    ${PROJECT_SOURCE_DIR}/escape_network/src/SaveManager.cpp
     ${PROJECT_SOURCE_DIR}/escape_network/src/ScoreManager.cpp
     ${PROJECT_SOURCE_DIR}/escape_network/src/Validator.cpp
 )

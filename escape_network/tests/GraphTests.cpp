@@ -3,14 +3,21 @@
 #include "Graph.h"
 #include "GraphAlgorithms.h"
 #include "Level1_1.h"
+#include "Level1_2.h"
+#include "Level2_1.h"
+#include "Level2_2.h"
+#include "Level3_1.h"
 #include "Level3_2.h"
 #include "Level4_1.h"
 #include "Level4_2.h"
 #include "Level5_1.h"
 #include "Level5_2.h"
 #include "LevelManager.h"
+#include "SaveManager.h"
 #include "ScoreManager.h"
 #include "Validator.h"
+#include <cstdio>
+#include <fstream>
 
 #include <algorithm>
 #include <string>
@@ -469,5 +476,140 @@ TEST(EscapeNetworkValidatorTest, ValidatesAllFiveAdnanMissions) {
         sub.push_back(static_cast<int>(rep.maxFlowValue));
         sub.insert(sub.end(), cutIds.begin(), cutIds.end());
         EXPECT_TRUE(validator.validateSubmission(g, sub).valid);
+    }
+}
+
+// =============================================================================
+// Deliverable 2 SaveManager Persistence & Wrong-Selection Rejection Audits
+// =============================================================================
+
+TEST(EscapeNetworkSaveManagerTest, SaveLoadRoundTripAndCorruptFileHandling) {
+    const std::string testPath = "test_escape_network_save.dat";
+    std::remove(testPath.c_str());
+
+    EscapeSaveData out;
+    out.completed[0] = true;  out.stars[0] = 3;
+    out.completed[2] = true;  out.stars[2] = 2;
+    out.completed[9] = true;  out.stars[9] = 5; // Should clamp to 3
+    out.completed[4] = false; out.stars[4] = -2; // Should clamp to 0
+
+    ASSERT_TRUE(SaveManager::saveToFile(testPath, out));
+
+    EscapeSaveData loaded;
+    ASSERT_TRUE(SaveManager::loadFromFile(testPath, loaded));
+    EXPECT_TRUE(loaded.completed[0]);
+    EXPECT_EQ(loaded.stars[0], 3);
+    EXPECT_FALSE(loaded.completed[1]);
+    EXPECT_EQ(loaded.stars[1], 0);
+    EXPECT_TRUE(loaded.completed[2]);
+    EXPECT_EQ(loaded.stars[2], 2);
+    EXPECT_FALSE(loaded.completed[4]);
+    EXPECT_EQ(loaded.stars[4], 0);
+    EXPECT_TRUE(loaded.completed[9]);
+    EXPECT_EQ(loaded.stars[9], 3);
+
+    // Reject missing file
+    EscapeSaveData missing;
+    EXPECT_FALSE(SaveManager::loadFromFile("nonexistent_escape_save_999.dat", missing));
+
+    // Reject wrong header (must not parse D1 savegame.dat format)
+    {
+        std::ofstream bad(testPath, std::ios::trunc);
+        bad << "VAULT_HEIST_SAVE_V1\nCOMPLETED 1 1 1 1 1 1 1 1 1 1\n";
+    }
+    EscapeSaveData badLoaded;
+    EXPECT_FALSE(SaveManager::loadFromFile(testPath, badLoaded));
+
+    std::remove(testPath.c_str());
+}
+
+TEST(EscapeNetworkValidatorTest, RejectsWrongVertexAndEdgeSelectionsAcrossMissions) {
+    LevelManager lm;
+    Validator validator;
+    LevelMetadata meta;
+    std::string err;
+
+    // 1.1: Wrong neighbor list / wrong summary must be rejected
+    {
+        Graph g;
+        ASSERT_TRUE(lm.loadLevelById(11, g, meta, err)) << err;
+        validator.configure(11, 0);
+        EXPECT_FALSE(validator.validateSubmission(g, {3, 4}).valid);
+        validator.configure(11);
+        EXPECT_FALSE(validator.validateSubmission(g, {1, 0, 0, 0}).valid);
+    }
+
+    // 1.2: Clicking wrong starting vertex must be rejected in both step & submission
+    {
+        Graph g;
+        ASSERT_TRUE(lm.loadLevelById(12, g, meta, err)) << err;
+        validator.configure(Level1_2::LEVEL_ID, 0, -1, Validator::MODE_BFS);
+        EXPECT_FALSE(validator.validateStep(g, 3).valid);
+        EXPECT_FALSE(validator.validateSubmission(g, {3, 0, 1, 2, 4, 5}).valid);
+    }
+
+    // 2.1: Clicking wrong vertex / suboptimal route must be rejected
+    {
+        Graph g;
+        ASSERT_TRUE(lm.loadLevelById(21, g, meta, err)) << err;
+        validator.configure(Level2_1::LEVEL_ID, 0, 5);
+        EXPECT_FALSE(validator.validateStep(g, 4).valid);
+        EXPECT_FALSE(validator.validateSubmission(g, {0, 4, 5}).valid);
+    }
+
+    // 2.2: Clicking wrong toll route vertex must be rejected
+    {
+        Graph g;
+        ASSERT_TRUE(lm.loadLevelById(22, g, meta, err)) << err;
+        validator.configure(Level2_2::LEVEL_ID, 0, 4);
+        EXPECT_FALSE(validator.validateStep(g, 3).valid);
+        EXPECT_FALSE(validator.validateSubmission(g, {0, 4}).valid);
+    }
+
+    // 3.1 & 3.2: Selecting wrong edge / incomplete MST must be rejected
+    {
+        Graph g;
+        ASSERT_TRUE(lm.loadLevelById(31, g, meta, err)) << err;
+        validator.configure(Level3_1::LEVEL_ID);
+        EXPECT_FALSE(validator.validateSubmission(g, {0}).valid);
+    }
+    {
+        Graph g;
+        ASSERT_TRUE(lm.loadLevelById(32, g, meta, err)) << err;
+        validator.configure(Level3_2::LEVEL_ID, 0);
+        EXPECT_FALSE(validator.validateSubmission(g, {0}).valid);
+    }
+
+    // 4.1: Out-of-order topological vertex selection must be rejected
+    {
+        Graph g;
+        ASSERT_TRUE(lm.loadLevelById(41, g, meta, err)) << err;
+        validator.configure(Level4_1::LEVEL_ID);
+        EXPECT_FALSE(validator.validateStep(g, 5).valid);
+        EXPECT_FALSE(validator.validateSubmission(g, {5, 4, 3, 2, 1, 0}).valid);
+    }
+
+    // 4.2: Monochromatic vertex coloring must be rejected
+    {
+        Graph g;
+        ASSERT_TRUE(lm.loadLevelById(42, g, meta, err)) << err;
+        validator.configure(Level4_2::LEVEL_ID);
+        EXPECT_FALSE(validator.validateSubmission(g, {0, 0, 0, 0, 0, 0}).valid);
+    }
+
+    // 5.1: Wrong articulation point / bridge set must be rejected
+    {
+        Graph g;
+        ASSERT_TRUE(lm.loadLevelById(51, g, meta, err)) << err;
+        validator.configure(Level5_1::LEVEL_ID);
+        EXPECT_FALSE(validator.validateSubmission(g, {0, 0}).valid); // 0 bridges, vertex 0 (not AP)
+    }
+
+    // 5.2: Wrong max-flow / min-cut submission must be rejected
+    {
+        Graph g;
+        ASSERT_TRUE(lm.loadLevelById(52, g, meta, err)) << err;
+        validator.configure(Level5_2::LEVEL_ID, 0, 5);
+        EXPECT_FALSE(validator.validateMaxFlow(g, 999.0, {0}).valid);
     }
 }
