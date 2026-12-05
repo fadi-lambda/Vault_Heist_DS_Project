@@ -340,6 +340,60 @@ static inline bool launchSiblingExe(const LauncherPaths& paths,
 #endif
 }
 
+// Non-blocking single poll: if the child's top-level window is visible, snap it
+// onto the launcher's saved screen rect and bring it to foreground. Returns true
+// once positioned (or if the child already exited).
+static inline bool tryPositionChildWindow(ChildProcess& child,
+                                          const WindowPlacement& placement,
+                                          bool& outExited) {
+    outExited = false;
+#ifdef _WIN32
+    if (child.handle == nullptr) {
+        outExited = true;
+        return true;
+    }
+    DWORD waitRes = WaitForSingleObject(child.handle, 0);
+    if (waitRes == WAIT_OBJECT_0) {
+        closeChildHandle(child);
+        outExited = true;
+        return true;
+    }
+    if (!placement.valid || child.pid == 0) return false;
+
+    FindChildWindowCtx ctx;
+    ctx.targetPid = child.pid;
+    ctx.found = nullptr;
+    EnumWindows(findChildTopWindowProc, reinterpret_cast<LPARAM>(&ctx));
+    if (ctx.found != nullptr) {
+        if (placement.maximized) {
+            ShowWindow(ctx.found, SW_MAXIMIZE);
+        } else {
+            SetWindowPos(ctx.found, HWND_TOP,
+                         placement.x, placement.y,
+                         placement.width, placement.height,
+                         SWP_SHOWWINDOW);
+        }
+        SetForegroundWindow(ctx.found);
+        return true;
+    }
+    return false;
+#else
+    (void)child;
+    (void)placement;
+    return false;
+#endif
+}
+
+static inline void waitForChildExit(ChildProcess& child) {
+#ifdef _WIN32
+    if (child.handle == nullptr) return;
+    WaitForSingleObject(child.handle, INFINITE);
+    closeChildHandle(child);
+#else
+    (void)child;
+#endif
+}
+
 // Cosmetic "same-screen" launch illusion (NOT true window-sharing or process merging):
 // After CreateProcessW spawns the child deliverable .exe, SFML normally centers its new
 // window on the desktop. We briefly poll for the child's visible top-level HWND and snap
@@ -357,27 +411,15 @@ static inline void waitAndPositionChildWindow(ChildProcess& child,
                 closeChildHandle(child);
                 return;
             }
-            FindChildWindowCtx ctx;
-            ctx.targetPid = child.pid;
-            ctx.found = nullptr;
-            EnumWindows(findChildTopWindowProc, reinterpret_cast<LPARAM>(&ctx));
-            if (ctx.found != nullptr) {
-                if (placement.maximized) {
-                    ShowWindow(ctx.found, SW_MAXIMIZE);
-                } else {
-                    SetWindowPos(ctx.found, HWND_TOP,
-                                 placement.x, placement.y,
-                                 placement.width, placement.height,
-                                 SWP_SHOWWINDOW);
-                }
-                SetForegroundWindow(ctx.found);
+            bool exited = false;
+            if (tryPositionChildWindow(child, placement, exited)) {
+                if (exited) return;
                 break;
             }
         }
     }
 
-    WaitForSingleObject(child.handle, INFINITE);
-    closeChildHandle(child);
+    waitForChildExit(child);
 #else
     (void)child;
     (void)placement;

@@ -1,6 +1,7 @@
 #include <SFML/Audio.hpp>
 #include <SFML/Graphics.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -283,11 +284,89 @@ int main() {
     const float modalX = (static_cast<float>(W) - modalW) * 0.5f;
     const float modalY = (static_cast<float>(H) - modalH) * 0.5f;
 
+    // Shared splash / loading animation renderer (used both at startup and to bridge
+    // the OS/SFML startup gap while launching a child deliverable).
+    auto renderLoadingSplash = [&](float timerSec, const char* subtitle,
+                                   const char* footerText, bool loopProgress) {
+        window.clear(sf::Color::Black);
+        window.setView(logicalView);
+        {
+            sf::RectangleShape canvasBg({static_cast<float>(W), static_cast<float>(H)});
+            canvasBg.setPosition({0.f, 0.f});
+            canvasBg.setFillColor(Ui::bgNavy());
+            window.draw(canvasBg);
+        }
+        if (vaultBgSprite.has_value()) {
+            window.draw(*vaultBgSprite);
+        }
+
+        const sf::Color splashBright(0, 255, 65);
+        const float cx = static_cast<float>(W) * 0.5f;
+
+        const float w1 = measureTextW(menuFont, "VAULT ", 56, true);
+        const float w2 = measureTextW(menuFont, "HEIST", 56, true);
+        const float startX = cx - (w1 + w2) * 0.5f;
+
+        drawTextLeft(window, menuFont, "VAULT ", 56, splashBright, startX, 326.f, true);
+        drawTextLeft(window, menuFont, "HEIST", 56, sf::Color::White, startX + w1, 326.f, true);
+
+        drawTextCenter(window, menuFont, subtitle, 18,
+                       sf::Color(255, 210, 40), cx, 396.f, false);
+
+        const float barW = 400.f;
+        const float barH = 10.f;
+        const float barX = cx - barW * 0.5f;
+        const float barY = 442.f;
+
+        sf::RectangleShape pTrack({barW, barH});
+        pTrack.setPosition({barX, barY});
+        pTrack.setFillColor(sf::Color(12, 26, 15));
+        pTrack.setOutlineColor(sf::Color(0, 255, 65, 100));
+        pTrack.setOutlineThickness(1.f);
+        window.draw(pTrack);
+
+        if (loopProgress) {
+            // Smooth continuous sweeping progress bar so animation never freezes
+            const float cycle = std::fmod(timerSec, 1.35f) / 1.35f;
+            const float segW = barW * 0.38f;
+            const float pos = cycle * (barW + segW) - segW;
+            const float visLeft = VaultLauncher::maxFloat(0.f, pos);
+            const float visRight = VaultLauncher::minFloat(barW, pos + segW);
+            if (visRight > visLeft) {
+                sf::RectangleShape pFill({visRight - visLeft, barH});
+                pFill.setPosition({barX + visLeft, barY});
+                pFill.setFillColor(splashBright);
+                window.draw(pFill);
+            }
+        } else {
+            const float prog = VaultLauncher::minFloat(1.0f, timerSec / 3.2f);
+            if (prog > 0.0f) {
+                sf::RectangleShape pFill({barW * prog, barH});
+                pFill.setPosition({barX, barY});
+                pFill.setFillColor(splashBright);
+                window.draw(pFill);
+            }
+        }
+
+        const char* splashMsgs[4] = {
+            "Cracking security protocols...",
+            "Decrypting vault blueprints...",
+            "Bypassing biometric locks...",
+            "Initializing heist terminal..."
+        };
+        int msgIdx = static_cast<int>(timerSec / 0.65f) % 4;
+        if (msgIdx < 0) msgIdx = 0;
+
+        drawTextCenter(window, menuFont, splashMsgs[msgIdx], 15, sf::Color::White, cx, 474.f, false);
+        drawTextCenter(window, menuFont, footerText, 14, sf::Color::White, cx, 780.f, false);
+
+        window.display();
+    };
+
     // Cosmetic "same-screen" launch illusion (NOT real window-sharing or a true binary merge):
-    // Hides (without destroying) the launcher's SFML window, spawns the chosen deliverable
-    // as a separate child process via CreateProcessW, snaps the child window onto the
-    // launcher's exact screen position/size, blocks until the child process exits, and then
-    // restores the launcher window back on the two-card screen.
+    // Spawns the chosen deliverable in the background while keeping the launcher's looping
+    // loading animation visible for a short grace period (~1.6s) until the child window is
+    // ready and positioned, then hides the launcher window so there is no black flash.
     auto launchDeliverable = [&](const char* exeName, const char* label) {
         const VaultLauncher::WindowPlacement placement =
             VaultLauncher::captureWindowPlacement(window.getNativeHandle());
@@ -299,22 +378,59 @@ int main() {
         }
 
         playSfx(launchSnd);
-        window.setVisible(false);
 
         std::string err;
         if (VaultLauncher::launchSiblingExe(paths, exeName, placement, activeChild, err, "--skip-splash")) {
-            VaultLauncher::waitAndPositionChildWindow(activeChild, placement);
+            // Bridge the OS/SFML child-startup gap with the looping loading animation
+            sf::Clock loadClock;
+            const float minGraceSec = 1.6f;
+            const float maxGraceSec = 2.5f;
+            bool childPositioned = false;
+            bool childExited = false;
+
+            while (window.isOpen()) {
+                while (const auto ev = window.pollEvent()) {
+                    if (ev->is<sf::Event::Closed>()) {
+                        window.close();
+                    }
+                }
+                const float elapsed = loadClock.getElapsedTime().asSeconds();
+                renderLoadingSplash(elapsed, label, "Deploying deliverable...", true);
+
+                if (!childPositioned) {
+                    childPositioned = VaultLauncher::tryPositionChildWindow(activeChild, placement, childExited);
+                } else {
+                    // Check if child exited early during the grace window
+                    if (!VaultLauncher::isChildRunning(activeChild)) {
+                        childExited = true;
+                    }
+                }
+
+                if (childExited) break;
+                if (elapsed >= minGraceSec && (childPositioned || elapsed >= maxGraceSec)) {
+                    // Ensure the child window is snapped & foregrounded right before hiding launcher
+                    VaultLauncher::tryPositionChildWindow(activeChild, placement, childExited);
+                    break;
+                }
+            }
+
+            if (!childExited) {
+                window.setVisible(false);
+                VaultLauncher::waitForChildExit(activeChild);
+            }
 
             // Restore launcher window back on the two-card screen at exact fullscreen placement
-            window.setVisible(true);
-            VaultLauncher::restoreWindowForeground(window.getNativeHandle(), placement);
-            window.requestFocus();
+            if (window.isOpen()) {
+                window.setVisible(true);
+                VaultLauncher::restoreWindowForeground(window.getNativeHandle(), placement);
+                window.requestFocus();
 
-            // Drain any stale events queued while hidden and reset frame delta
-            while (window.pollEvent()) {}
-            frameClock.restart();
-            draggingSlider = false;
-            hoveredTarget = -1;
+                // Drain any stale events queued while hidden and reset frame delta
+                while (window.pollEvent()) {}
+                frameClock.restart();
+                draggingSlider = false;
+                hoveredTarget = -1;
+            }
 
             if (pausedBgm && bgmLoaded) {
                 bgm.play();
@@ -487,64 +603,7 @@ int main() {
 
         // --- RENDER SPLASH SCREEN (shown once at startup; exact visual pattern from D1 SCREEN_SPLASH) ---
         if (currentScreen == LAUNCHER_SCREEN_SPLASH) {
-            window.clear(sf::Color::Black);
-            window.setView(logicalView);
-            {
-                sf::RectangleShape canvasBg({static_cast<float>(W), static_cast<float>(H)});
-                canvasBg.setPosition({0.f, 0.f});
-                canvasBg.setFillColor(Ui::bgNavy());
-                window.draw(canvasBg);
-            }
-            if (vaultBgSprite.has_value()) {
-                window.draw(*vaultBgSprite);
-            }
-
-            const sf::Color splashBright(0, 255, 65);
-            const float cx = static_cast<float>(W) * 0.5f;
-
-            const float w1 = measureTextW(menuFont, "VAULT ", 56, true);
-            const float w2 = measureTextW(menuFont, "HEIST", 56, true);
-            const float startX = cx - (w1 + w2) * 0.5f;
-
-            drawTextLeft(window, menuFont, "VAULT ", 56, splashBright, startX, 326.f, true);
-            drawTextLeft(window, menuFont, "HEIST", 56, sf::Color::White, startX + w1, 326.f, true);
-
-            drawTextCenter(window, menuFont, "THE LIVING VAULT", 18,
-                           sf::Color(255, 210, 40), cx, 396.f, false);
-
-            const float barW = 400.f;
-            const float barH = 10.f;
-            const float barX = cx - barW * 0.5f;
-            const float barY = 442.f;
-
-            sf::RectangleShape pTrack({barW, barH});
-            pTrack.setPosition({barX, barY});
-            pTrack.setFillColor(sf::Color(12, 26, 15));
-            pTrack.setOutlineColor(sf::Color(0, 255, 65, 100));
-            pTrack.setOutlineThickness(1.f);
-            window.draw(pTrack);
-
-            const float prog = VaultLauncher::minFloat(1.0f, splashTimer / 3.2f);
-            if (prog > 0.0f) {
-                sf::RectangleShape pFill({barW * prog, barH});
-                pFill.setPosition({barX, barY});
-                pFill.setFillColor(splashBright);
-                window.draw(pFill);
-            }
-
-            const char* splashMsgs[4] = {
-                "Cracking security protocols...",
-                "Decrypting vault blueprints...",
-                "Bypassing biometric locks...",
-                "Initializing heist terminal..."
-            };
-            int msgIdx = static_cast<int>(splashTimer / 0.8f) % 4;
-            if (msgIdx < 0) msgIdx = 0;
-
-            drawTextCenter(window, menuFont, splashMsgs[msgIdx], 15, sf::Color::White, cx, 474.f, false);
-            drawTextCenter(window, menuFont, "[Press any key or click to skip]", 14, sf::Color::White, cx, 780.f, false);
-
-            window.display();
+            renderLoadingSplash(splashTimer, "THE LIVING VAULT", "[Press any key or click to skip]", false);
             continue;
         }
 
