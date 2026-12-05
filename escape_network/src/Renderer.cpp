@@ -130,7 +130,27 @@ void Renderer::drawGraph(sf::RenderTarget& target,
     const int eCount = graph.getEdgeCount();
     const float nodeRadius = 24.f;
 
-    // 1. Draw Edges
+    // 1. Draw Edges (lines + arrows first, then collision-resolved label pills)
+    static const int MAX_DRAW_EDGES = 128;
+    struct EdgeLabelItem {
+        float lx;
+        float ly;
+        float ux;
+        float uy;
+        float nx;
+        float ny;
+        float pw;
+        float ph;
+        sf::Color col;
+        std::string text;
+        bool valid;
+        EdgeLabelItem()
+            : lx(0.f), ly(0.f), ux(1.f), uy(0.f), nx(0.f), ny(1.f),
+              pw(0.f), ph(18.f), col(sf::Color::White), valid(false) {}
+    };
+    EdgeLabelItem edgeLabels[MAX_DRAW_EDGES];
+    int labelCount = 0;
+
     for (int i = 0; i < eCount; ++i) {
         const Edge* ePtr = graph.getEdge(i);
         if (!ePtr) continue;
@@ -180,7 +200,7 @@ void Renderer::drawGraph(sf::RenderTarget& target,
             target.draw(arrow);
         }
 
-        // Edge label (capacity if > 0, else weight; include state tag as secondary cue)
+        // Queue edge label for collision-aware placement
         std::string lbl;
         if (e.capacity > 0.0) {
             double fl = (visuals.edgeFlow && i < visuals.edgeCount) ? visuals.edgeFlow[i] : 0.0;
@@ -191,18 +211,79 @@ void Renderer::drawGraph(sf::RenderTarget& target,
         std::string tag = stateTag(st);
         if (!tag.empty()) lbl += " [" + tag + "]";
 
-        float midX = (x1 + x2) * 0.5f - uy * 14.f;
-        float midY = (y1 + y2) * 0.5f + ux * 14.f;
+        const float nx = -uy;
+        const float ny = ux;
+        const float midX = (x1 + x2) * 0.5f + nx * 14.f;
+        const float midY = (y1 + y2) * 0.5f + ny * 14.f;
+        const float pw = static_cast<float>(lbl.size()) * 7.5f + 10.f;
 
-        sf::RectangleShape pill({static_cast<float>(lbl.size()) * 7.5f + 10.f, 18.f});
-        pill.setOrigin({pill.getSize().x * 0.5f, pill.getSize().y * 0.5f});
-        pill.setPosition({midX, midY});
+        if (labelCount < MAX_DRAW_EDGES) {
+            EdgeLabelItem& item = edgeLabels[labelCount++];
+            item.lx = midX;
+            item.ly = midY;
+            item.ux = ux;
+            item.uy = uy;
+            item.nx = nx;
+            item.ny = ny;
+            item.pw = pw;
+            item.ph = 18.f;
+            item.col = col;
+            item.text = lbl;
+            item.valid = true;
+        }
+    }
+
+    // Resolve any overlapping/too-close edge labels by nudging perpendicular to
+    // each edge's direction (general across all crossing/parallel edge layouts).
+    const float labelPad = 10.f;
+    const float perpNudge = 12.f;
+    for (int iter = 0; iter < 6; ++iter) {
+        bool anyOverlap = false;
+        for (int i = 0; i < labelCount; ++i) {
+            if (!edgeLabels[i].valid) continue;
+            for (int j = i + 1; j < labelCount; ++j) {
+                if (!edgeLabels[j].valid) continue;
+                const float reqX = (edgeLabels[i].pw + edgeLabels[j].pw) * 0.5f + labelPad;
+                const float reqY = (edgeLabels[i].ph + edgeLabels[j].ph) * 0.5f + labelPad;
+                const float diffX = edgeLabels[i].lx - edgeLabels[j].lx;
+                const float diffY = edgeLabels[i].ly - edgeLabels[j].ly;
+                if (std::fabs(diffX) < reqX && std::fabs(diffY) < reqY) {
+                    anyOverlap = true;
+                    const float nDot = edgeLabels[i].nx * edgeLabels[j].nx +
+                                       edgeLabels[i].ny * edgeLabels[j].ny;
+                    if (nDot < 0.5f) {
+                        // Crossing edges: normals already diverge — push each further along its own normal
+                        edgeLabels[i].lx += edgeLabels[i].nx * perpNudge;
+                        edgeLabels[i].ly += edgeLabels[i].ny * perpNudge;
+                        edgeLabels[j].lx += edgeLabels[j].nx * perpNudge;
+                        edgeLabels[j].ly += edgeLabels[j].ny * perpNudge;
+                    } else {
+                        // Parallel / near-collinear edges: push onto opposite sides
+                        edgeLabels[i].lx += edgeLabels[i].nx * perpNudge;
+                        edgeLabels[i].ly += edgeLabels[i].ny * perpNudge;
+                        edgeLabels[j].lx -= edgeLabels[j].nx * perpNudge;
+                        edgeLabels[j].ly -= edgeLabels[j].ny * perpNudge;
+                    }
+                }
+            }
+        }
+        if (!anyOverlap) break;
+    }
+
+    // Draw all edge label pills on top of all edge lines
+    for (int i = 0; i < labelCount; ++i) {
+        if (!edgeLabels[i].valid) continue;
+        const EdgeLabelItem& item = edgeLabels[i];
+        sf::RectangleShape pill({item.pw, item.ph});
+        pill.setOrigin({item.pw * 0.5f, item.ph * 0.5f});
+        pill.setPosition({item.lx, item.ly});
         pill.setFillColor(sf::Color(6, 14, 10, 235));
         pill.setOutlineThickness(1.f);
-        pill.setOutlineColor(col);
+        pill.setOutlineColor(item.col);
         target.draw(pill);
 
-        drawText(target, cache, font, lbl, 11, sf::Color(235, 248, 240), midX, midY, false, TEXT_ALIGN_CENTER);
+        drawText(target, cache, font, item.text, 11, sf::Color(235, 248, 240),
+                 item.lx, item.ly, false, TEXT_ALIGN_CENTER);
     }
 
     // 2. Draw Vertices
