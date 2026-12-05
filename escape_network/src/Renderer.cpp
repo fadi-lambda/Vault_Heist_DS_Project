@@ -83,10 +83,10 @@ void Renderer::drawCanvasGrid(sf::RenderTarget& target,
         m_gridVertices.clear();
         m_gridVertices.setPrimitiveType(sf::PrimitiveType::Lines);
 
-        // Matches D1 src/gui/Renderer.cpp drawCanvasGrid: 32px spacing, thin low-opacity green lines
-        const float step = 32.f;
-        const sf::Color minorCol(10, 36, 18, 145);
-        const sf::Color majorCol(18, 66, 32, 195);
+        // Matches D1's dense green blueprint grid (~35 cols across canvas, major every 5th line)
+        const float step = 24.f;
+        const sf::Color minorCol(12, 46, 23, 175);
+        const sf::Color majorCol(24, 92, 46, 225);
 
         const float right  = x + w;
         const float bottom = y + h;

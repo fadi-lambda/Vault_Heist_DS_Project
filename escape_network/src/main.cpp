@@ -845,18 +845,35 @@ int main(int argc, char** argv) {
                           monoFont.openFromFile("C:/Windows/Fonts/cour.ttf");
     const sf::Font& menuFont = monoFontLoaded ? monoFont : bodyFont;
 
-    // Load exact same menu background image as D1 (assets/images/vault_door_bg.png)
+    // Load exact same menu & mission background images as D1 (scaled to logical WIN_W x WIN_H)
     sf::Texture vaultBgTex;
     bool vaultBgLoaded = vaultBgTex.loadFromFile(findAssetPath(paths, "assets/images/vault_door_bg.png"));
     if (vaultBgLoaded) vaultBgTex.setSmooth(true);
     std::optional<sf::Sprite> vaultBgSprite;
     if (vaultBgLoaded) {
         vaultBgSprite.emplace(vaultBgTex);
+        vaultBgSprite->setPosition({0.f, 0.f});
         sf::Vector2u sz = vaultBgTex.getSize();
         if (sz.x > 0 && sz.y > 0) {
             vaultBgSprite->setScale({
                 static_cast<float>(WIN_W) / static_cast<float>(sz.x),
                 static_cast<float>(WIN_H) / static_cast<float>(sz.y)
+            });
+        }
+    }
+
+    sf::Texture missionBgTex;
+    bool missionBgLoaded = missionBgTex.loadFromFile(findAssetPath(paths, "assets/images/mission_bg.png"));
+    if (missionBgLoaded) missionBgTex.setSmooth(true);
+    std::optional<sf::Sprite> missionBgSprite;
+    if (missionBgLoaded) {
+        missionBgSprite.emplace(missionBgTex);
+        missionBgSprite->setPosition({0.f, 0.f});
+        sf::Vector2u mSz = missionBgTex.getSize();
+        if (mSz.x > 0 && mSz.y > 0) {
+            missionBgSprite->setScale({
+                static_cast<float>(WIN_W) / static_cast<float>(mSz.x),
+                static_cast<float>(WIN_H) / static_cast<float>(mSz.y)
             });
         }
     }
@@ -1758,9 +1775,14 @@ int main(int argc, char** argv) {
             if (vaultBgSprite.has_value()) {
                 target.draw(*vaultBgSprite);
             }
-            sf::RectangleShape scrim({W, H});
-            scrim.setFillColor(sf::Color(4, 10, 8, 125));
-            target.draw(scrim);
+        };
+
+        auto drawMissionBg = [&]() {
+            if (missionBgSprite.has_value()) {
+                target.draw(*missionBgSprite);
+            } else if (vaultBgSprite.has_value()) {
+                target.draw(*vaultBgSprite);
+            }
         };
 
         target.clear(sf::Color::Black);
@@ -2264,9 +2286,9 @@ int main(int argc, char** argv) {
                 }
             }
 
-            // Main Ladder-Graph Container Panel
+            // Main Ladder-Graph Container Panel (translucent so vault_door_bg.png fills screen clearly like D1)
             Renderer::drawPanel(target, 320.f, 92.f, 916.f, 496.f,
-                                sf::Color(6, 14, 10, 212), sf::Color(0, 255, 65, 130), 1.5f, true, 12.f, 2.5f);
+                                sf::Color(4, 12, 8, 72), sf::Color(0, 255, 65, 130), 1.5f, true, 12.f, 2.5f);
 
             // 1) Vertical column edges (single reused rect, 2 continuous column lines)
             const sf::Color vCol = (hoveredAct >= 0) ? sf::Color(55, 76, 68) : sf::Color(92, 126, 112);
@@ -2452,11 +2474,11 @@ int main(int argc, char** argv) {
         }
 
         // =====================================================================
-        // 5. LEVEL PLAY (vault_door_bg backdrop + Blueprint Grid + D1 panel chrome)
+        // 5. LEVEL PLAY (D1 mission_bg backdrop + Blueprint Grid + D1 panel chrome)
         // =====================================================================
         else if (currentScreen == SCREEN_LEVEL_PLAY) {
-            // Draw vault_door_bg.png backdrop + subtle dark scrim first so panels/header stay crisp
-            drawVaultMenuBg();
+            // Draw D1-matching mission_bg.png (with top-left green spotlight + right vault door)
+            drawMissionBg();
 
             const std::string hdrStr = activeMeta.title + "  //  " + activeMeta.conceptText;
             if (hdrStr != cachedLevelHdrStr) {
@@ -2480,9 +2502,9 @@ int main(int argc, char** argv) {
                                  Renderer::isInside(mx, my, 1060.f, 22.f, 185.f, 38.f),
                                  d1BtnFill(), d1Green(), 12, true, &textCache);
 
-            // Graph Canvas Panel (high-opacity dark fill preserves full graph contrast over vault_door_bg)
+            // Graph Canvas Panel (D1 opaque dark green-black fill; zero bleed when grid is HIDDEN)
             Renderer::drawPanel(target, 40.f, 104.f, 840.f, 526.f,
-                                sf::Color(7, 15, 11, 245), sf::Color(0, 255, 65, 195), 1.5f, true, 12.f, 2.5f);
+                                sf::Color(5, 13, 8, 250), sf::Color(0, 255, 65, 195), 1.5f, true, 12.f, 2.5f);
             if (showBgGrid) {
                 renderer.drawCanvasGrid(target, 42.f, 106.f, 836.f, 522.f);
             }
@@ -2576,6 +2598,7 @@ int main(int argc, char** argv) {
         // 6. RESULT VIEW (D1 dark/green panel chrome + corner accents)
         // =====================================================================
         else if (currentScreen == SCREEN_RESULT) {
+            drawVaultMenuBg();
             Renderer::drawScreenChrome(target, menuFont, W, H,
                                        "MISSION DEBRIEF",
                                        "[R] RETRY  |  [ESC] CAMPAIGN MAP");
