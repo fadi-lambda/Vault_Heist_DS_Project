@@ -124,6 +124,10 @@ class Renderer {
 public:
     Renderer() = default;
 
+    // Draws the D1-style subtle green blueprint grid inside the graph canvas (cached VertexArray)
+    void drawCanvasGrid(sf::RenderTarget& target,
+                        float x, float y, float w, float h) const;
+
     // Draws the graph inside a canvas offset (canvasX, canvasY)
     void drawGraph(sf::RenderTarget& target,
                    const sf::Font& font,
@@ -217,6 +221,13 @@ public:
     static bool isInside(float mx, float my, float x, float y, float w, float h);
 
 private:
+    mutable sf::VertexArray m_gridVertices;
+    mutable bool m_gridBuilt = false;
+    mutable float m_gridX = 0.f;
+    mutable float m_gridY = 0.f;
+    mutable float m_gridW = 0.f;
+    mutable float m_gridH = 0.f;
+
     static sf::Color vertexFillColor(int state);
     static sf::Color vertexOutlineColor(int state);
     static sf::Color edgeColor(int state);

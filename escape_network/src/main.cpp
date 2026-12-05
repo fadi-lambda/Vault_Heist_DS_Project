@@ -1049,6 +1049,7 @@ int main(int argc, char** argv) {
 
     // Real functional settings state (no globals, no enums)
     bool showNodeBadges = true;
+    bool showBgGrid = true;
     bool autoPlayAnimation = true;
     int targetFps = 60;
     bool resetConfirmPending = false;
@@ -1056,30 +1057,33 @@ int main(int argc, char** argv) {
     std::string settingsNotice = "";
     unsigned int curWinW = WIN_W;
     unsigned int curWinH = WIN_H;
+    std::string cachedLevelHdrStr = "";
+    unsigned int cachedLevelHdrSize = 17;
 
     // Settings panel geometry (exact D1 SCREEN_SETTINGS layout adapted to 1280x800)
     const float setPanelW = 720.f;
-    const float setPanelH = 504.f;
+    const float setPanelH = 520.f;
     const float setPanelX = (static_cast<float>(WIN_W) - setPanelW) * 0.5f;
-    const float setPanelY = 114.f;
+    const float setPanelY = 104.f;
     const float setRowW   = 560.f;
-    const float setRowH   = 46.f;
+    const float setRowH   = 42.f;
     const float setRowX   = (static_cast<float>(WIN_W) - setRowW) * 0.5f;
-    const float volBoxY   = setPanelY + 86.f;
-    const float volBoxH   = 66.f;
+    const float volBoxY   = setPanelY + 76.f;
+    const float volBoxH   = 62.f;
     const float volSliderX = setRowX + 20.f;
-    const float volSliderY = volBoxY + 40.f;
+    const float volSliderY = volBoxY + 38.f;
     const float volSliderW = setRowW - 40.f;
     const float volSliderH = 10.f;
-    const float fxRowY    = setPanelY + 166.f;
-    const float badgeRowY = setPanelY + 224.f;
-    const float animRowY  = setPanelY + 282.f;
-    const float fpsRowY   = setPanelY + 340.f;
-    const float resetRowY = setPanelY + 412.f;
+    const float fxRowY    = setPanelY + 150.f;
+    const float badgeRowY = setPanelY + 202.f;
+    const float gridRowY  = setPanelY + 254.f;
+    const float animRowY  = setPanelY + 306.f;
+    const float fpsRowY   = setPanelY + 358.f;
+    const float resetRowY = setPanelY + 422.f;
     const float setRetW   = 300.f;
     const float setRetH   = 48.f;
     const float setRetX   = static_cast<float>(WIN_W) * 0.5f - setRetW * 0.5f;
-    const float setRetY   = 654.f;
+    const float setRetY   = 648.f;
 
     // Populate per-mission node info badges (drawn below each vertex when showNodeBadges == true)
     auto populateNodeBadges = [&](int levelId, const Graph& graph, GraphVisuals& visuals,
@@ -2091,9 +2095,9 @@ int main(int argc, char** argv) {
             const std::string resStr = "Display Resolution: " + std::to_string(curWinW) + " x " + std::to_string(curWinH);
             const std::string fpsLimStr = "Frame Rate Limit: " + std::to_string(targetFps) + " FPS";
             Renderer::drawText(target, &textCache, menuFont, resStr, 14, d1Gold(),
-                               setRowX, setPanelY + 22.f, false, TEXT_ALIGN_LEFT);
+                               setRowX, setPanelY + 18.f, false, TEXT_ALIGN_LEFT);
             Renderer::drawText(target, &textCache, menuFont, fpsLimStr, 14, d1Gold(),
-                               setRowX, setPanelY + 48.f, false, TEXT_ALIGN_LEFT);
+                               setRowX, setPanelY + 44.f, false, TEXT_ALIGN_LEFT);
 
             // Row 3: Master Volume Slider (writes to shared vault_settings.json)
             {
@@ -2156,15 +2160,19 @@ int main(int argc, char** argv) {
             drawSettingToggle(showNodeBadges ? "Node Badges (deg / d / comp): VISIBLE" : "Node Badges (deg / d / comp): HIDDEN",
                               badgeRowY, showNodeBadges);
 
-            // Row 6: Operation Animation Mode (AUTO-PLAY vs INSTANT Run)
+            // Row 6: Blueprint Grid Overlay (D1-style subtle green canvas grid on Level Play)
+            drawSettingToggle(showBgGrid ? "Blueprint Grid Overlay: VISIBLE" : "Blueprint Grid Overlay: HIDDEN",
+                              gridRowY, showBgGrid);
+
+            // Row 7: Operation Animation Mode (AUTO-PLAY vs INSTANT Run)
             drawSettingToggle(autoPlayAnimation ? "Operation Animation Mode: AUTO-PLAY" : "Operation Animation Mode: INSTANT",
                               animRowY, autoPlayAnimation);
 
-            // Row 7: Frame Rate Cap (60 / 120 FPS)
+            // Row 8: Frame Rate Cap (60 / 120 FPS)
             drawSettingToggle("Frame Rate Cap: " + std::to_string(targetFps) + " FPS (Click to toggle 60/120)",
                               fpsRowY, true);
 
-            // Row 8: Destructive Reset Progress (Campaign Save) with 2-click confirmation
+            // Row 9: Destructive Reset Progress (Campaign Save) with 2-click confirmation
             {
                 const bool rHov = Renderer::isInside(mx, my, setRowX, resetRowY, setRowW, setRowH);
                 sf::RectangleShape rBox({setRowW, setRowH});
@@ -2189,7 +2197,7 @@ int main(int argc, char** argv) {
 
             if (!settingsNotice.empty()) {
                 Renderer::drawText(target, &textCache, bodyFont, settingsNotice, 13, d1Gold(),
-                                   setRowX + setRowW * 0.5f, setPanelY + 480.f, false, TEXT_ALIGN_CENTER);
+                                   setRowX + setRowW * 0.5f, setPanelY + 484.f, false, TEXT_ALIGN_CENTER);
             }
 
             // Bottom Return to Main Menu [ESC] button (exact D1 styling)
@@ -2444,46 +2452,48 @@ int main(int argc, char** argv) {
         }
 
         // =====================================================================
-        // 5. LEVEL PLAY (No vault_door_bg — graph canvas visible, D1 panel chrome)
+        // 5. LEVEL PLAY (vault_door_bg backdrop + Blueprint Grid + D1 panel chrome)
         // =====================================================================
         else if (currentScreen == SCREEN_LEVEL_PLAY) {
-            unsigned int hdrSize = 17;
-            sf::Text hdr(menuFont, activeMeta.title + "  //  " + activeMeta.conceptText, hdrSize);
-            hdr.setStyle(sf::Text::Bold);
-            while (hdr.getLocalBounds().size.x > 795.f && hdrSize > 11) {
-                --hdrSize;
-                hdr.setCharacterSize(hdrSize);
-            }
-            hdr.setFillColor(d1Gold());
-            hdr.setPosition({40.f, 22.f});
-            target.draw(hdr);
+            // Draw vault_door_bg.png backdrop + subtle dark scrim first so panels/header stay crisp
+            drawVaultMenuBg();
 
-            sf::Text obj(bodyFont, activeMeta.objective, 13);
-            obj.setFillColor(d1TextBody());
-            obj.setPosition({40.f, 52.f});
-            target.draw(obj);
+            const std::string hdrStr = activeMeta.title + "  //  " + activeMeta.conceptText;
+            if (hdrStr != cachedLevelHdrStr) {
+                cachedLevelHdrStr = hdrStr;
+                cachedLevelHdrSize = 17;
+                while (Renderer::measureTextWidth(menuFont, hdrStr, cachedLevelHdrSize, true) > 795.f &&
+                       cachedLevelHdrSize > 11) {
+                    --cachedLevelHdrSize;
+                }
+            }
+            Renderer::drawText(target, &textCache, menuFont, hdrStr, cachedLevelHdrSize, d1Gold(),
+                               40.f, 22.f, true, TEXT_ALIGN_LEFT);
+
+            Renderer::drawText(target, &textCache, bodyFont, activeMeta.objective, 13, d1TextBody(),
+                               40.f, 52.f, false, TEXT_ALIGN_LEFT);
 
             Renderer::drawButton(target, menuFont, "Hint [H]", 860.f, 22.f, 180.f, 38.f,
                                  Renderer::isInside(mx, my, 860.f, 22.f, 180.f, 38.f),
-                                 d1BtnFill(), d1Gold(), 13);
+                                 d1BtnFill(), d1Gold(), 13, true, &textCache);
             Renderer::drawButton(target, menuFont, "Campaign Map [Esc]", 1060.f, 22.f, 185.f, 38.f,
                                  Renderer::isInside(mx, my, 1060.f, 22.f, 185.f, 38.f),
-                                 d1BtnFill(), d1Green(), 12);
+                                 d1BtnFill(), d1Green(), 12, true, &textCache);
 
-            // Graph Canvas Panel (D1 dark/green chrome + corner accents)
+            // Graph Canvas Panel (high-opacity dark fill preserves full graph contrast over vault_door_bg)
             Renderer::drawPanel(target, 40.f, 104.f, 840.f, 526.f,
                                 sf::Color(7, 15, 11, 245), sf::Color(0, 255, 65, 195), 1.5f, true, 12.f, 2.5f);
+            if (showBgGrid) {
+                renderer.drawCanvasGrid(target, 42.f, 106.f, 836.f, 522.f);
+            }
             int hovV = renderer.hitTestVertex(activeGraph, mx, my, 40.f, 110.f);
             renderer.drawGraph(target, bodyFont, activeGraph, activeVisuals, 40.f, 110.f, hovV, &textCache, showNodeBadges);
 
             // State Panel (Right — D1 dark/green chrome + corner accents)
             Renderer::drawPanel(target, 900.f, 104.f, 345.f, 526.f,
                                 d1PanelFill(), sf::Color(0, 255, 65, 195), 1.5f, true, 12.f, 2.5f);
-            sf::Text spHdr(menuFont, "ALGORITHM STATE PANEL", 14);
-            spHdr.setStyle(sf::Text::Bold);
-            spHdr.setFillColor(d1Green());
-            spHdr.setPosition({920.f, 122.f});
-            target.draw(spHdr);
+            Renderer::drawText(target, &textCache, menuFont, "ALGORITHM STATE PANEL", 14, d1Green(),
+                               920.f, 122.f, true, TEXT_ALIGN_LEFT);
 
             sf::RectangleShape spDiv({305.f, 1.f});
             spDiv.setPosition({920.f, 148.f});
@@ -2528,42 +2538,37 @@ int main(int argc, char** argv) {
                     stats += std::to_string(nbrs[i].to);
                 }
             }
-            sf::Text spTxt(bodyFont, stats, 13);
-            spTxt.setFillColor(d1TextBody());
-            spTxt.setPosition({920.f, 162.f});
-            spTxt.setLineSpacing(1.42f);
-            target.draw(spTxt);
+            Renderer::drawText(target, &textCache, bodyFont, stats, 13, d1TextBody(),
+                               920.f, 162.f, false, TEXT_ALIGN_LEFT, 1.42f);
 
             // Bottom Status & Action Controls Bar (D1 dark/green chrome + corner accents)
             Renderer::drawPanel(target, 40.f, 650.f, 1205.f, 120.f,
                                 d1PanelFill(), sf::Color(0, 255, 65, 180), 1.5f, true, 10.f, 2.5f);
-            sf::Text stTxt(bodyFont, statusText, 15);
-            stTxt.setFillColor(playerSel.hadWrongClick && statusText.rfind("WRONG:", 0) == 0 ? d1Red() : d1Gold());
-            stTxt.setPosition({62.f, 672.f});
-            target.draw(stTxt);
+            Renderer::drawText(target, &textCache, bodyFont, statusText, 15,
+                               playerSel.hadWrongClick && statusText.rfind("WRONG:", 0) == 0 ? d1Red() : d1Gold(),
+                               62.f, 672.f, false, TEXT_ALIGN_LEFT);
 
-            sf::Text ctTxt(bodyFont, "[R] Run  |  [Space/S] Step/Submit  |  [Backspace] Restart  |  [H] Hint  |  [Esc] Map", 13);
-            ctTxt.setFillColor(d1GreenSubtle());
-            ctTxt.setPosition({62.f, 722.f});
-            target.draw(ctTxt);
+            Renderer::drawText(target, &textCache, bodyFont,
+                               "[R] Run  |  [Space/S] Step/Submit  |  [Backspace] Restart  |  [H] Hint  |  [Esc] Map",
+                               13, d1GreenSubtle(), 62.f, 722.f, false, TEXT_ALIGN_LEFT);
 
             std::string runLabel = autoRunning ? "Running..." : "Run [R]";
             Renderer::drawButton(target, menuFont, runLabel, 900.f, 668.f, 105.f, 42.f,
                                  autoRunning || Renderer::isInside(mx, my, 900.f, 668.f, 105.f, 42.f),
-                                 sf::Color(10, 52, 22, 235), d1Green(), 12);
+                                 sf::Color(10, 52, 22, 235), d1Green(), 12, true, &textCache);
             std::string stepLabel = (playerSel.hasSelection || (sim.stepCount > 0 && sim.currentStep >= sim.stepCount))
                 ? "Submit [S]" : "Step [S]";
             Renderer::drawButton(target, menuFont, stepLabel, 1018.f, 668.f, 105.f, 42.f,
                                  Renderer::isInside(mx, my, 1018.f, 668.f, 105.f, 42.f),
-                                 sf::Color(8, 34, 48, 235), sf::Color(56, 189, 248), 12);
+                                 sf::Color(8, 34, 48, 235), sf::Color(56, 189, 248), 12, true, &textCache);
             Renderer::drawButton(target, menuFont, "Restart", 1136.f, 668.f, 105.f, 42.f,
                                  Renderer::isInside(mx, my, 1136.f, 668.f, 105.f, 42.f),
-                                 sf::Color(48, 14, 16, 235), d1Red(), 12);
+                                 sf::Color(48, 14, 16, 235), d1Red(), 12, true, &textCache);
             if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12) {
                 std::string modeLabel = level12DfsMode ? "Mode: DFS [T]" : "Mode: BFS [T]";
                 Renderer::drawButton(target, menuFont, modeLabel, 900.f, 718.f, 223.f, 36.f,
                                      Renderer::isInside(mx, my, 900.f, 718.f, 223.f, 36.f),
-                                     d1BtnFill(), d1Green(), 12);
+                                     d1BtnFill(), d1Green(), 12, true, &textCache);
             }
         }
 
@@ -2708,6 +2713,12 @@ int main(int argc, char** argv) {
             campaign[0].stars = 0;
             currentScreen = SCREEN_INSTRUCTIONS; saveRt(dir / "instructions.png");
             currentScreen = SCREEN_SETTINGS;     saveRt(dir / "settings.png");
+            openMission(2);
+            showBgGrid = true;
+            currentScreen = SCREEN_LEVEL_PLAY;   saveRt(dir / "level_play_grid_on.png");
+            showBgGrid = false;
+            saveRt(dir / "level_play_grid_off.png");
+            showBgGrid = true;
             std::cout << "Captured menu screenshots to " << dir.string() << "\n";
         }
 
@@ -3003,6 +3014,11 @@ int main(int argc, char** argv) {
                         resetConfirmPending = false;
                         settingsNotice = "";
                         playSfx(menuClickSnd);
+                    } else if (Renderer::isInside(cx, cy, setRowX, gridRowY, setRowW, setRowH)) {
+                        showBgGrid = !showBgGrid;
+                        resetConfirmPending = false;
+                        settingsNotice = "";
+                        playSfx(menuClickSnd);
                     } else if (Renderer::isInside(cx, cy, setRowX, animRowY, setRowW, setRowH)) {
                         autoPlayAnimation = !autoPlayAnimation;
                         resetConfirmPending = false;
@@ -3106,10 +3122,11 @@ int main(int argc, char** argv) {
             if (Renderer::isInside(mx, my, setRowX, volBoxY, setRowW, volBoxH)) curHoverId = 0;
             else if (Renderer::isInside(mx, my, setRowX, fxRowY, setRowW, setRowH)) curHoverId = 1;
             else if (Renderer::isInside(mx, my, setRowX, badgeRowY, setRowW, setRowH)) curHoverId = 2;
-            else if (Renderer::isInside(mx, my, setRowX, animRowY, setRowW, setRowH)) curHoverId = 3;
-            else if (Renderer::isInside(mx, my, setRowX, fpsRowY, setRowW, setRowH)) curHoverId = 4;
-            else if (Renderer::isInside(mx, my, setRowX, resetRowY, setRowW, setRowH)) curHoverId = 5;
-            else if (Renderer::isInside(mx, my, setRetX, setRetY, setRetW, setRetH)) curHoverId = 6;
+            else if (Renderer::isInside(mx, my, setRowX, gridRowY, setRowW, setRowH)) curHoverId = 3;
+            else if (Renderer::isInside(mx, my, setRowX, animRowY, setRowW, setRowH)) curHoverId = 4;
+            else if (Renderer::isInside(mx, my, setRowX, fpsRowY, setRowW, setRowH)) curHoverId = 5;
+            else if (Renderer::isInside(mx, my, setRowX, resetRowY, setRowW, setRowH)) curHoverId = 6;
+            else if (Renderer::isInside(mx, my, setRetX, setRetY, setRetW, setRetH)) curHoverId = 7;
         } else if (currentScreen == SCREEN_CAMPAIGN_MAP) {
             if (Renderer::isInside(mx, my, 1010.f, 24.f, 220.f, 38.f)) {
                 curHoverId = 100;

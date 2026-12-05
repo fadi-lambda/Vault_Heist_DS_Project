@@ -71,6 +71,52 @@ std::string Renderer::stateTag(int state) {
     }
 }
 
+void Renderer::drawCanvasGrid(sf::RenderTarget& target,
+                              float x, float y, float w, float h) const {
+    if (w <= 0.f || h <= 0.f) return;
+
+    if (!m_gridBuilt ||
+        std::fabs(m_gridX - x) > 0.5f ||
+        std::fabs(m_gridY - y) > 0.5f ||
+        std::fabs(m_gridW - w) > 0.5f ||
+        std::fabs(m_gridH - h) > 0.5f) {
+        m_gridVertices.clear();
+        m_gridVertices.setPrimitiveType(sf::PrimitiveType::Lines);
+
+        // Matches D1 src/gui/Renderer.cpp drawCanvasGrid: 32px spacing, thin low-opacity green lines
+        const float step = 32.f;
+        const sf::Color minorCol(10, 36, 18, 145);
+        const sf::Color majorCol(18, 66, 32, 195);
+
+        const float right  = x + w;
+        const float bottom = y + h;
+
+        int colIdx = 1;
+        for (float gx = x + step; gx < right - 0.5f; gx += step, ++colIdx) {
+            const sf::Color c = ((colIdx % 5) == 0) ? majorCol : minorCol;
+            m_gridVertices.append(sf::Vertex({gx, y}, c));
+            m_gridVertices.append(sf::Vertex({gx, bottom}, c));
+        }
+
+        int rowIdx = 1;
+        for (float gy = y + step; gy < bottom - 0.5f; gy += step, ++rowIdx) {
+            const sf::Color c = ((rowIdx % 5) == 0) ? majorCol : minorCol;
+            m_gridVertices.append(sf::Vertex({x, gy}, c));
+            m_gridVertices.append(sf::Vertex({right, gy}, c));
+        }
+
+        m_gridX = x;
+        m_gridY = y;
+        m_gridW = w;
+        m_gridH = h;
+        m_gridBuilt = true;
+    }
+
+    if (m_gridVertices.getVertexCount() > 0) {
+        target.draw(m_gridVertices);
+    }
+}
+
 void Renderer::drawGraph(sf::RenderTarget& target,
                          const sf::Font& font,
                          const Graph& graph,
