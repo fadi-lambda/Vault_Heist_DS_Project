@@ -69,12 +69,13 @@ struct GraphVisuals {
     int* vertexStates;
     int* edgeStates;
     double* edgeFlow;
+    std::string* vertexBadges;
     int vertexCount;
     int edgeCount;
 
     GraphVisuals()
         : vertexStates(nullptr), edgeStates(nullptr), edgeFlow(nullptr),
-          vertexCount(0), edgeCount(0) {}
+          vertexBadges(nullptr), vertexCount(0), edgeCount(0) {}
 
     ~GraphVisuals() {
         clear();
@@ -87,9 +88,11 @@ struct GraphVisuals {
         delete[] vertexStates;
         delete[] edgeStates;
         delete[] edgeFlow;
+        delete[] vertexBadges;
         vertexStates = nullptr;
         edgeStates = nullptr;
         edgeFlow = nullptr;
+        vertexBadges = nullptr;
         vertexCount = 0;
         edgeCount = 0;
     }
@@ -100,7 +103,11 @@ struct GraphVisuals {
         edgeCount = g.getEdgeCount();
         if (vertexCount > 0) {
             vertexStates = new int[vertexCount];
-            for (int i = 0; i < vertexCount; ++i) vertexStates[i] = VS_UNVISITED;
+            vertexBadges = new std::string[vertexCount];
+            for (int i = 0; i < vertexCount; ++i) {
+                vertexStates[i] = VS_UNVISITED;
+                vertexBadges[i] = "";
+            }
         }
         if (edgeCount > 0) {
             edgeStates = new int[edgeCount];
@@ -125,7 +132,8 @@ public:
                    float canvasX,
                    float canvasY,
                    int hoveredVertexId = -1,
-                   TextCache* cache = nullptr) const;
+                   TextCache* cache = nullptr,
+                   bool showNodeBadges = true) const;
 
     // Returns vertex id under mouse (mx, my), or -1 if none
     int hitTestVertex(const Graph& graph,

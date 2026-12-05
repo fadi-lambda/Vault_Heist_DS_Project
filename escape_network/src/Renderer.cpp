@@ -78,7 +78,8 @@ void Renderer::drawGraph(sf::RenderTarget& target,
                          float canvasX,
                          float canvasY,
                          int hoveredVertexId,
-                         TextCache* cache) const {
+                         TextCache* cache,
+                         bool showNodeBadges) const {
     const int vCount = graph.getVertexCount();
     const int eCount = graph.getEdgeCount();
     const float nodeRadius = 24.f;
@@ -205,6 +206,22 @@ void Renderer::drawGraph(sf::RenderTarget& target,
         target.draw(lblBg);
 
         drawText(target, cache, font, v.label, 12, sf::Color(224, 244, 232), vx, lblCenterY, false, TEXT_ALIGN_CENTER);
+
+        // Per-mission node info badge below circle (toggled via Settings -> Node Badges)
+        if (showNodeBadges && visuals.vertexBadges && i < visuals.vertexCount && !visuals.vertexBadges[i].empty()) {
+            const std::string& bStr = visuals.vertexBadges[i];
+            const float bw = measureTextWidth(font, bStr, 10, false);
+            const float badgeY = vy + nodeRadius + 13.f;
+            sf::RectangleShape bPill({bw + 10.f, 16.f});
+            bPill.setOrigin({bPill.getSize().x * 0.5f, bPill.getSize().y * 0.5f});
+            bPill.setPosition({vx, badgeY});
+            bPill.setFillColor(sf::Color(10, 22, 16, 230));
+            bPill.setOutlineThickness(1.f);
+            bPill.setOutlineColor(sf::Color(255, 210, 40, 175));
+            target.draw(bPill);
+
+            drawText(target, cache, font, bStr, 10, d1Gold(), vx, badgeY, false, TEXT_ALIGN_CENTER);
+        }
 
         // Non-colour secondary symbol badge on top-right
         std::string tag = stateTag(st);

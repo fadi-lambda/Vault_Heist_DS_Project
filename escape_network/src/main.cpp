@@ -878,8 +878,10 @@ int main(int argc, char** argv) {
         if (levelFailSnd.has_value())     levelFailSnd->setVolume(fv);
     };
 
+    bool audioFxEnabled = true;
+
     auto playSfx = [&](std::optional<sf::Sound>& snd) {
-        if (!headlessMode && settings.volume > 0 && snd.has_value()) {
+        if (!headlessMode && audioFxEnabled && settings.volume > 0 && snd.has_value()) {
             snd->play();
         }
     };
@@ -1022,23 +1024,138 @@ int main(int argc, char** argv) {
     static const float AUTO_STEP_INTERVAL = 0.50f;
     std::string statusText = "Select a mission from the Campaign Map to begin.";
 
-    // Settings panel geometry (centered, matching D1 SCREEN_SETTINGS)
+    // Real functional settings state (no globals, no enums)
+    bool showNodeBadges = true;
+    bool autoPlayAnimation = true;
+    int targetFps = 60;
+    bool resetConfirmPending = false;
+    bool draggingVolume = false;
+    std::string settingsNotice = "";
+    unsigned int curWinW = WIN_W;
+    unsigned int curWinH = WIN_H;
+
+    // Settings panel geometry (exact D1 SCREEN_SETTINGS layout adapted to 1280x800)
     const float setPanelW = 720.f;
-    const float setPanelH = 400.f;
+    const float setPanelH = 504.f;
     const float setPanelX = (static_cast<float>(WIN_W) - setPanelW) * 0.5f;
-    const float setPanelY = 165.f;
-    const float volSliderX = setPanelX + 60.f;
-    const float volSliderY = setPanelY + 104.f;
-    const float volSliderW = setPanelW - 120.f;
-    const float volSliderH = 14.f;
-    const float fsBtnX = setPanelX + 60.f;
-    const float fsBtnY = setPanelY + 236.f;
-    const float fsBtnW = setPanelW - 120.f;
-    const float fsBtnH = 54.f;
-    const float setRetX = static_cast<float>(WIN_W) * 0.5f - 165.f;
-    const float setRetY = 615.f;
-    const float setRetW = 330.f;
-    const float setRetH = 48.f;
+    const float setPanelY = 114.f;
+    const float setRowW   = 560.f;
+    const float setRowH   = 46.f;
+    const float setRowX   = (static_cast<float>(WIN_W) - setRowW) * 0.5f;
+    const float volBoxY   = setPanelY + 86.f;
+    const float volBoxH   = 66.f;
+    const float volSliderX = setRowX + 20.f;
+    const float volSliderY = volBoxY + 40.f;
+    const float volSliderW = setRowW - 40.f;
+    const float volSliderH = 10.f;
+    const float fxRowY    = setPanelY + 166.f;
+    const float badgeRowY = setPanelY + 224.f;
+    const float animRowY  = setPanelY + 282.f;
+    const float fpsRowY   = setPanelY + 340.f;
+    const float resetRowY = setPanelY + 412.f;
+    const float setRetW   = 300.f;
+    const float setRetH   = 48.f;
+    const float setRetX   = static_cast<float>(WIN_W) * 0.5f - setRetW * 0.5f;
+    const float setRetY   = 654.f;
+
+    // Populate per-mission node info badges (drawn below each vertex when showNodeBadges == true)
+    auto populateNodeBadges = [&](int levelId, const Graph& graph, GraphVisuals& visuals,
+                                  const PlayerSelection* sel = nullptr) {
+        if (!visuals.vertexBadges || visuals.vertexCount <= 0) return;
+        const int n = visuals.vertexCount;
+        for (int i = 0; i < n; ++i) visuals.vertexBadges[i] = "";
+
+        if (levelId == 11 || levelId == Level3_1::LEVEL_ID || levelId == Level5_1::LEVEL_ID) {
+            for (int i = 0; i < n; ++i) {
+                visuals.vertexBadges[i] = "deg:" + std::to_string(graph.getNeighbors(i).size());
+            }
+        } else if (levelId == Level1_2::LEVEL_ID) {
+            std::vector<std::vector<int>> comps = graph.getConnectedComponents();
+            for (std::size_t c = 0; c < comps.size(); ++c) {
+                for (std::size_t j = 0; j < comps[c].size(); ++j) {
+                    int vid = comps[c][j];
+                    if (vid >= 0 && vid < n) {
+                        visuals.vertexBadges[vid] = "c" + std::to_string(c);
+                    }
+                }
+            }
+        } else if (levelId == Level2_1::LEVEL_ID) {
+            DijkstraResult dr = dijkstra(graph, Level2_1::DEFAULT_SOURCE_VERTEX);
+            for (int i = 0; i < n; ++i) {
+                if (i < static_cast<int>(dr.dist.size()) && dr.dist[i] < 1e15) {
+                    visuals.vertexBadges[i] = "d:" + std::to_string(static_cast<int>(std::round(dr.dist[i])));
+                } else {
+                    visuals.vertexBadges[i] = "d:INF";
+                }
+            }
+        } else if (levelId == Level2_2::LEVEL_ID) {
+            BellmanFordResult bfr = bellmanFord(graph, Level2_2::DEFAULT_SOURCE_VERTEX);
+            for (int i = 0; i < n; ++i) {
+                if (i < static_cast<int>(bfr.dist.size()) && bfr.dist[i] < 1e15) {
+                    visuals.vertexBadges[i] = "d:" + std::to_string(static_cast<int>(std::round(bfr.dist[i])));
+                } else {
+                    visuals.vertexBadges[i] = "d:INF";
+                }
+            }
+        } else if (levelId == Level3_2::LEVEL_ID) {
+            for (int i = 0; i < n; ++i) {
+                const auto& nbrs = graph.getNeighbors(i);
+                bool hasEdge = false;
+                double bestW = 0.0;
+                for (std::size_t k = 0; k < nbrs.size(); ++k) {
+                    const Edge* ep = graph.getEdge(nbrs[k].edgeId);
+                    if (ep && (!hasEdge || ep->weight < bestW)) {
+                        bestW = ep->weight;
+                        hasEdge = true;
+                    }
+                }
+                visuals.vertexBadges[i] = hasEdge
+                    ? ("min:" + std::to_string(static_cast<int>(std::round(bestW))))
+                    : "min:-";
+            }
+        } else if (levelId == Level4_1::LEVEL_ID) {
+            int inDeg[SimStep::MAX_V];
+            for (int i = 0; i < SimStep::MAX_V; ++i) inDeg[i] = 0;
+            const int eCount = graph.getEdgeCount();
+            for (int ei = 0; ei < eCount; ++ei) {
+                const Edge* ep = graph.getEdge(ei);
+                if (ep && ep->directed && ep->to >= 0 && ep->to < SimStep::MAX_V) {
+                    inDeg[ep->to]++;
+                }
+            }
+            for (int i = 0; i < n && i < SimStep::MAX_V; ++i) {
+                visuals.vertexBadges[i] = "in:" + std::to_string(inDeg[i]);
+            }
+        } else if (levelId == Level4_2::LEVEL_ID) {
+            for (int i = 0; i < n; ++i) {
+                if (sel && sel->hasSelection && i < PlayerSelection::MAX_COLORS && sel->colors[i] >= 0) {
+                    visuals.vertexBadges[i] = (sel->colors[i] == 0) ? "T:A" : "T:B";
+                } else if (visuals.vertexStates && visuals.vertexStates[i] == VS_FRONTIER) {
+                    visuals.vertexBadges[i] = "T:A";
+                } else if (visuals.vertexStates && visuals.vertexStates[i] == VS_ACCEPTED) {
+                    visuals.vertexBadges[i] = "T:B";
+                } else {
+                    visuals.vertexBadges[i] = "T:?";
+                }
+            }
+        } else if (levelId == Level5_2::LEVEL_ID) {
+            for (int i = 0; i < n; ++i) {
+                if (i == Level5_2::DEFAULT_SOURCE_VERTEX) {
+                    visuals.vertexBadges[i] = "SRC";
+                } else if (i == Level5_2::DEFAULT_TARGET_VERTEX) {
+                    visuals.vertexBadges[i] = "SNK";
+                } else {
+                    double capSum = 0.0;
+                    const auto& nbrs = graph.getNeighbors(i);
+                    for (std::size_t k = 0; k < nbrs.size(); ++k) {
+                        const Edge* ep = graph.getEdge(nbrs[k].edgeId);
+                        if (ep) capSum += ep->capacity;
+                    }
+                    visuals.vertexBadges[i] = "cap:" + std::to_string(static_cast<int>(std::round(capSum)));
+                }
+            }
+        }
+    };
 
     // Main Menu geometry (exact D1 plain-list layout from src/run/run_render.inc)
     static const int MENU_ITEM_COUNT = 4;
@@ -1098,6 +1215,7 @@ int main(int argc, char** argv) {
         statePanel.reset();
         configureValidatorForLevel(campaign[idx].levelId);
         buildMissionSimulation(campaign[idx].levelId, activeGraph, validator, scoreManager, sim, level12DfsMode);
+        populateNodeBadges(campaign[idx].levelId, activeGraph, activeVisuals, &playerSel);
         statePanel.setAlgorithm(sim.algorithmName, sim.stepCount);
         statusText = activeMeta.startStatus.empty() ? activeMeta.objective : activeMeta.startStatus;
         currentScreen = SCREEN_LEVEL_PLAY;
@@ -1233,6 +1351,9 @@ int main(int argc, char** argv) {
         if (sim.stepCount <= 0) return;
         if (sim.currentStep < sim.stepCount) {
             applySimStepToVisuals(sim, sim.currentStep, activeVisuals);
+            if (activeCampaignIdx >= 0 && activeCampaignIdx < CAMPAIGN_COUNT) {
+                populateNodeBadges(campaign[activeCampaignIdx].levelId, activeGraph, activeVisuals, &playerSel);
+            }
             statusText = "Step " + std::to_string(sim.currentStep + 1) + "/" +
                          std::to_string(sim.stepCount) + ": " + sim.steps[sim.currentStep].label;
             sim.currentStep++;
@@ -1255,6 +1376,9 @@ int main(int argc, char** argv) {
         autoRunAccum = 0.0f;
         // Advance the first step immediately for instant visual feedback
         applySimStepToVisuals(sim, sim.currentStep, activeVisuals);
+        if (activeCampaignIdx >= 0 && activeCampaignIdx < CAMPAIGN_COUNT) {
+            populateNodeBadges(campaign[activeCampaignIdx].levelId, activeGraph, activeVisuals, &playerSel);
+        }
         statusText = "Running " + std::to_string(sim.currentStep + 1) + "/" +
                      std::to_string(sim.stepCount) + ": " + sim.steps[sim.currentStep].label;
         sim.currentStep++;
@@ -1268,8 +1392,20 @@ int main(int argc, char** argv) {
         if (sim.stepCount > 0) {
             sim.currentStep = sim.stepCount;
             applySimStepToVisuals(sim, sim.stepCount - 1, activeVisuals);
+            if (activeCampaignIdx >= 0 && activeCampaignIdx < CAMPAIGN_COUNT) {
+                populateNodeBadges(campaign[activeCampaignIdx].levelId, activeGraph, activeVisuals, &playerSel);
+            }
         }
         finishMission();
+    };
+
+    // Respects Settings -> Operation Animation Mode (AUTO-PLAY vs INSTANT)
+    auto triggerRunAction = [&]() {
+        if (autoPlayAnimation) {
+            startAutoRun();
+        } else {
+            runToCompletion();
+        }
     };
 
     // Capture the player's actual vertex/edge clicks and validate immediately without
@@ -1288,6 +1424,7 @@ int main(int argc, char** argv) {
 
         if (!playerSel.hasSelection) {
             activeVisuals.resizeFor(activeGraph);
+            populateNodeBadges(lid, activeGraph, activeVisuals, &playerSel);
             playerSel.hasSelection = true;
         }
 
@@ -1361,6 +1498,9 @@ int main(int argc, char** argv) {
                 int c = playerSel.colors[hitV];
                 if (activeVisuals.vertexStates && hitV < activeVisuals.vertexCount) {
                     activeVisuals.vertexStates[hitV] = (c == 0) ? VS_FRONTIER : VS_ACCEPTED;
+                }
+                if (activeVisuals.vertexBadges && hitV < activeVisuals.vertexCount) {
+                    activeVisuals.vertexBadges[hitV] = (c == 0) ? "T:A" : "T:B";
                 }
                 // Check for monochromatic edge conflicts
                 bool conflict = false;
@@ -1892,107 +2032,150 @@ int main(int argc, char** argv) {
         }
 
         // =====================================================================
-        // 3. SETTINGS SCREEN (Matches D1 SCREEN_SETTINGS chrome + shared JSON)
+        // 3. SETTINGS SCREEN (Exact D1 SCREEN_SETTINGS layout & visual chrome)
         // =====================================================================
         else if (currentScreen == SCREEN_SETTINGS) {
-            drawVaultMenuBg();
-            Renderer::drawScreenChrome(target, menuFont, W, H,
-                                       "SYSTEM SETTINGS",
-                                       "SYNCED WITH VAULT_SETTINGS.JSON");
+            if (vaultBgSprite.has_value()) {
+                target.draw(*vaultBgSprite);
+            }
+            const sf::Color setBright = d1Green();
+            const sf::Color setDim = d1GreenDim();
+            const sf::Color setSubtle = d1GreenSubtle();
 
-            sf::Text hdr(menuFont, "SYSTEM SETTINGS", 32);
-            hdr.setStyle(sf::Text::Bold);
-            hdr.setFillColor(d1Green());
-            hdr.setPosition({50.f, 34.f});
-            target.draw(hdr);
+            // Header matching D1 src/run/run_render.inc SCREEN_SETTINGS
+            Renderer::drawText(target, &textCache, menuFont, "SYSTEM SETTINGS", 32, setBright,
+                               46.f, 20.f, true, TEXT_ALIGN_LEFT);
+            Renderer::drawText(target, &textCache, menuFont,
+                               "Every setting below takes effect immediately across the interface.", 13,
+                               sf::Color::White, 46.f, 62.f, false, TEXT_ALIGN_LEFT);
 
-            sf::Text sub(bodyFont, "Changes take effect immediately and sync with Vault Heist.", 15);
-            sub.setFillColor(sf::Color::White);
-            sub.setPosition({50.f, 78.f});
-            target.draw(sub);
-
-            sf::RectangleShape hdrLine({W - 100.f, 1.f});
-            hdrLine.setPosition({50.f, 108.f});
+            sf::RectangleShape hdrLine({960.f, 1.f});
+            hdrLine.setPosition({46.f, 90.f});
             hdrLine.setFillColor(sf::Color(0, 255, 65, 140));
             target.draw(hdrLine);
 
-            // Main settings panel (exact D1 chrome: dark fill, bright-green outline, corner accents)
+            // Centered dark/green panel with exact D1 8-rect corner accents
             Renderer::drawPanel(target, setPanelX, setPanelY, setPanelW, setPanelH,
-                                sf::Color(6, 14, 10, 234), d1Green(), 1.5f, true, 14.f, 3.f);
+                                sf::Color(6, 14, 10, 228), setBright, 1.5f, true, 14.f, 3.f);
 
-            // 1) Master Volume Slider
-            sf::Text volLbl(menuFont, "MASTER VOLUME", 16);
-            volLbl.setStyle(sf::Text::Bold);
-            volLbl.setFillColor(sf::Color::White);
-            volLbl.setPosition({volSliderX, setPanelY + 50.f});
-            target.draw(volLbl);
+            // Row 1 & 2: Read-only Display Resolution & Frame Rate Limit (gold, matching D1)
+            const std::string resStr = "Display Resolution: " + std::to_string(curWinW) + " x " + std::to_string(curWinH);
+            const std::string fpsLimStr = "Frame Rate Limit: " + std::to_string(targetFps) + " FPS";
+            Renderer::drawText(target, &textCache, menuFont, resStr, 14, d1Gold(),
+                               setRowX, setPanelY + 22.f, false, TEXT_ALIGN_LEFT);
+            Renderer::drawText(target, &textCache, menuFont, fpsLimStr, 14, d1Gold(),
+                               setRowX, setPanelY + 48.f, false, TEXT_ALIGN_LEFT);
 
-            const std::string volPctStr = std::to_string(settings.volume) + "%";
-            const float volW = Renderer::measureTextWidth(menuFont, volPctStr, 18, true);
-            sf::Text volVal(menuFont, volPctStr, 18);
-            volVal.setStyle(sf::Text::Bold);
-            volVal.setFillColor(d1Gold());
-            volVal.setPosition({volSliderX + volSliderW - volW, setPanelY + 48.f});
-            target.draw(volVal);
+            // Row 3: Master Volume Slider (writes to shared vault_settings.json)
+            {
+                const bool volHov = draggingVolume || Renderer::isInside(mx, my, setRowX, volBoxY, setRowW, volBoxH);
+                sf::RectangleShape volBox({setRowW, volBoxH});
+                volBox.setPosition({setRowX, volBoxY});
+                volBox.setFillColor(volHov ? sf::Color(10, 38, 18, 235) : sf::Color(5, 16, 9, 220));
+                volBox.setOutlineColor(volHov ? setBright : sf::Color(0, 255, 65, 160));
+                volBox.setOutlineThickness(volHov ? 2.f : 1.f);
+                target.draw(volBox);
 
-            sf::RectangleShape track({volSliderW, volSliderH});
-            track.setPosition({volSliderX, volSliderY});
-            track.setFillColor(sf::Color(10, 20, 14));
-            track.setOutlineColor(d1GreenDim());
-            track.setOutlineThickness(1.5f);
-            target.draw(track);
+                Renderer::drawText(target, &textCache, menuFont, "Master Volume", 14,
+                                   volHov ? setBright : sf::Color(220, 245, 225),
+                                   volSliderX, volBoxY + 10.f, volHov, TEXT_ALIGN_LEFT);
+                Renderer::drawText(target, &textCache, menuFont, std::to_string(settings.volume) + "%", 14,
+                                   d1Gold(), volSliderX + volSliderW, volBoxY + 10.f, true, TEXT_ALIGN_RIGHT);
 
-            float ratio = static_cast<float>(clampInt(settings.volume, 0, 100)) / 100.f;
-            if (ratio > 0.f) {
-                sf::RectangleShape fill({volSliderW * ratio, volSliderH});
-                fill.setPosition({volSliderX, volSliderY});
-                fill.setFillColor(d1Green());
-                target.draw(fill);
+                sf::RectangleShape track({volSliderW, volSliderH});
+                track.setPosition({volSliderX, volSliderY});
+                track.setFillColor(sf::Color(10, 20, 14));
+                track.setOutlineColor(setDim);
+                track.setOutlineThickness(1.f);
+                target.draw(track);
+
+                const float ratio = static_cast<float>(clampInt(settings.volume, 0, 100)) / 100.f;
+                if (ratio > 0.f) {
+                    sf::RectangleShape fill({volSliderW * ratio, volSliderH});
+                    fill.setPosition({volSliderX, volSliderY});
+                    fill.setFillColor(setBright);
+                    target.draw(fill);
+                }
+
+                sf::RectangleShape thumb({14.f, 22.f});
+                thumb.setPosition({volSliderX + volSliderW * ratio - 7.f, volSliderY - 6.f});
+                thumb.setFillColor(d1Gold());
+                thumb.setOutlineColor(sf::Color::White);
+                thumb.setOutlineThickness(1.f);
+                target.draw(thumb);
             }
 
-            sf::RectangleShape thumb({16.f, 28.f});
-            thumb.setPosition({volSliderX + volSliderW * ratio - 8.f, volSliderY - 7.f});
-            thumb.setFillColor(d1Gold());
-            thumb.setOutlineColor(sf::Color::White);
-            thumb.setOutlineThickness(1.f);
-            target.draw(thumb);
+            // Shared toggle row helper (exact D1 styling)
+            auto drawSettingToggle = [&](const std::string& label, float by, bool active) {
+                const bool hov = Renderer::isInside(mx, my, setRowX, by, setRowW, setRowH);
+                sf::RectangleShape box({setRowW, setRowH});
+                box.setPosition({setRowX, by});
+                box.setFillColor(hov ? sf::Color(10, 38, 18, 235) : sf::Color(5, 16, 9, 220));
+                box.setOutlineColor(hov ? setBright : (active ? sf::Color(0, 255, 65, 160) : setDim));
+                box.setOutlineThickness(hov ? 2.f : 1.f);
+                target.draw(box);
+                Renderer::drawText(target, &textCache, menuFont, label, 14,
+                                   hov ? setBright : (active ? sf::Color(220, 245, 225) : setSubtle),
+                                   setRowX + setRowW * 0.5f, by + setRowH * 0.5f, hov, TEXT_ALIGN_CENTER);
+            };
 
-            sf::Text volHint(bodyFont, "Click or drag slider, or use [Left] / [Right] keys (0% - 100%).", 13);
-            volHint.setFillColor(d1GreenSubtle());
-            volHint.setPosition({volSliderX, volSliderY + 28.f});
-            target.draw(volHint);
+            // Row 4: Audio FX Feedback (mutes hover/click/menu SFX; BGM unaffected)
+            drawSettingToggle(audioFxEnabled ? "Audio FX Feedback: ENABLED" : "Audio FX Feedback: DISABLED",
+                              fxRowY, audioFxEnabled);
 
-            // Divider inside panel
-            sf::RectangleShape midDiv({volSliderW, 1.f});
-            midDiv.setPosition({volSliderX, setPanelY + 178.f});
-            midDiv.setFillColor(sf::Color(0, 255, 65, 85));
-            target.draw(midDiv);
+            // Row 5: Node Badges (per-mission degree / distance / component / in-deg / team badges)
+            drawSettingToggle(showNodeBadges ? "Node Badges (deg / d / comp): VISIBLE" : "Node Badges (deg / d / comp): HIDDEN",
+                              badgeRowY, showNodeBadges);
 
-            // 2) Fullscreen / Windowed Toggle
-            sf::Text fsLbl(menuFont, "DISPLAY MODE", 16);
-            fsLbl.setStyle(sf::Text::Bold);
-            fsLbl.setFillColor(sf::Color::White);
-            fsLbl.setPosition({fsBtnX, setPanelY + 200.f});
-            target.draw(fsLbl);
+            // Row 6: Operation Animation Mode (AUTO-PLAY vs INSTANT Run)
+            drawSettingToggle(autoPlayAnimation ? "Operation Animation Mode: AUTO-PLAY" : "Operation Animation Mode: INSTANT",
+                              animRowY, autoPlayAnimation);
 
-            std::string fsText = settings.fullscreen
-                ? "Display Mode: FULLSCREEN  (Click for Windowed)"
-                : "Display Mode: WINDOWED 1280x800  (Click for Fullscreen)";
-            Renderer::drawButton(target, menuFont, fsText,
-                                 fsBtnX, fsBtnY, fsBtnW, fsBtnH,
-                                 Renderer::isInside(mx, my, fsBtnX, fsBtnY, fsBtnW, fsBtnH),
-                                 d1BtnFill(), d1Green(), 14);
+            // Row 7: Frame Rate Cap (60 / 120 FPS)
+            drawSettingToggle("Frame Rate Cap: " + std::to_string(targetFps) + " FPS (Click to toggle 60/120)",
+                              fpsRowY, true);
 
-            sf::Text syncNote(bodyFont, "Settings saved automatically to vault_settings.json (shared with Launcher & D1).", 13);
-            syncNote.setFillColor(d1GreenSubtle());
-            syncNote.setPosition({fsBtnX, setPanelY + 322.f});
-            target.draw(syncNote);
+            // Row 8: Destructive Reset Progress (Campaign Save) with 2-click confirmation
+            {
+                const bool rHov = Renderer::isInside(mx, my, setRowX, resetRowY, setRowW, setRowH);
+                sf::RectangleShape rBox({setRowW, setRowH});
+                rBox.setPosition({setRowX, resetRowY});
+                rBox.setFillColor(resetConfirmPending
+                                      ? (rHov ? sf::Color(110, 22, 22, 240) : sf::Color(75, 14, 14, 230))
+                                      : (rHov ? sf::Color(52, 16, 16, 235) : sf::Color(28, 10, 10, 220)));
+                rBox.setOutlineColor(resetConfirmPending ? sf::Color(255, 80, 80)
+                                                         : (rHov ? sf::Color(255, 120, 100) : sf::Color(180, 70, 70)));
+                rBox.setOutlineThickness((rHov || resetConfirmPending) ? 2.f : 1.f);
+                target.draw(rBox);
 
-            // Return button (matching D1's Return to Main Menu button)
-            bool retHov = Renderer::isInside(mx, my, setRetX, setRetY, setRetW, setRetH);
-            Renderer::drawButton(target, menuFont, "Return to Main Menu [Esc]",
-                                 setRetX, setRetY, setRetW, setRetH,
-                                 retHov, d1BtnFill(), d1Green(), 15);
+                const std::string rLabel = resetConfirmPending
+                    ? "CONFIRM RESET PROGRESS? (Click again to wipe save)"
+                    : "Reset Progress (Campaign Save)";
+                Renderer::drawText(target, &textCache, menuFont, rLabel, 14,
+                                   resetConfirmPending ? sf::Color(255, 220, 220)
+                                                       : (rHov ? sf::Color(255, 190, 180) : sf::Color(230, 150, 140)),
+                                   setRowX + setRowW * 0.5f, resetRowY + setRowH * 0.5f,
+                                   rHov || resetConfirmPending, TEXT_ALIGN_CENTER);
+            }
+
+            if (!settingsNotice.empty()) {
+                Renderer::drawText(target, &textCache, bodyFont, settingsNotice, 13, d1Gold(),
+                                   setRowX + setRowW * 0.5f, setPanelY + 480.f, false, TEXT_ALIGN_CENTER);
+            }
+
+            // Bottom Return to Main Menu [ESC] button (exact D1 styling)
+            {
+                const bool retHov = Renderer::isInside(mx, my, setRetX, setRetY, setRetW, setRetH);
+                sf::RectangleShape retBtn({setRetW, setRetH});
+                retBtn.setPosition({setRetX, setRetY});
+                retBtn.setFillColor(retHov ? sf::Color(12, 46, 20, 235) : sf::Color(6, 18, 10, 225));
+                retBtn.setOutlineColor(setBright);
+                retBtn.setOutlineThickness(retHov ? 2.f : 1.5f);
+                target.draw(retBtn);
+                Renderer::drawText(target, &textCache, menuFont, "Return to Main Menu [ESC]", 14,
+                                   retHov ? sf::Color::White : sf::Color::Yellow,
+                                   setRetX + setRetW * 0.5f, setRetY + setRetH * 0.5f, retHov, TEXT_ALIGN_CENTER);
+            }
         }
 
         // =====================================================================
@@ -2262,7 +2445,7 @@ int main(int argc, char** argv) {
             Renderer::drawPanel(target, 40.f, 104.f, 840.f, 526.f,
                                 sf::Color(7, 15, 11, 245), sf::Color(0, 255, 65, 195), 1.5f, true, 12.f, 2.5f);
             int hovV = renderer.hitTestVertex(activeGraph, mx, my, 40.f, 110.f);
-            renderer.drawGraph(target, bodyFont, activeGraph, activeVisuals, 40.f, 110.f, hovV, &textCache);
+            renderer.drawGraph(target, bodyFont, activeGraph, activeVisuals, 40.f, 110.f, hovV, &textCache, showNodeBadges);
 
             // State Panel (Right — D1 dark/green chrome + corner accents)
             Renderer::drawPanel(target, 900.f, 104.f, 345.f, 526.f,
@@ -2570,7 +2753,7 @@ int main(int argc, char** argv) {
                 window.setPosition({wp.x < 0 ? 0 : wp.x, wp.y < 0 ? 0 : wp.y});
             }
         }
-        window.setFramerateLimit(60);
+        window.setFramerateLimit(static_cast<unsigned int>(targetFps));
         sf::View logicalView(sf::FloatRect({0.f, 0.f}, {static_cast<float>(WIN_W), static_cast<float>(WIN_H)}));
         window.setView(logicalView);
     };
@@ -2578,7 +2761,6 @@ int main(int argc, char** argv) {
     settings.fullscreen = false;
     configureWindow(false);
 
-    bool draggingVolume = false;
     int lastHoverId = -1;
     int lastHoverScreen = currentScreen;
     sf::Clock frameClock;
@@ -2596,6 +2778,11 @@ int main(int argc, char** argv) {
     };
 
     while (window.isOpen()) {
+        sf::Vector2u curSz = window.getSize();
+        if (curSz.x > 0 && curSz.y > 0) {
+            curWinW = curSz.x;
+            curWinH = curSz.y;
+        }
         float dt = frameClock.restart().asSeconds();
         fpsFrameAccum++;
         float fpsSec = fpsReportClock.getElapsedTime().asSeconds();
@@ -2615,6 +2802,9 @@ int main(int argc, char** argv) {
                     finishMission();
                 } else {
                     applySimStepToVisuals(sim, sim.currentStep, activeVisuals);
+                    if (activeCampaignIdx >= 0 && activeCampaignIdx < CAMPAIGN_COUNT) {
+                        populateNodeBadges(campaign[activeCampaignIdx].levelId, activeGraph, activeVisuals, &playerSel);
+                    }
                     statusText = "Running " + std::to_string(sim.currentStep + 1) + "/" +
                                  std::to_string(sim.stepCount) + ": " + sim.steps[sim.currentStep].label;
                     sim.currentStep++;
@@ -2663,6 +2853,8 @@ int main(int argc, char** argv) {
                     draggingVolume = false;
                     autoRunning = false;
                     autoRunFinishPending = false;
+                    resetConfirmPending = false;
+                    settingsNotice = "";
                     if (currentScreen == SCREEN_LEVEL_PLAY || currentScreen == SCREEN_RESULT) {
                         playSfx(escSnd);
                         currentScreen = SCREEN_CAMPAIGN_MAP;
@@ -2684,6 +2876,8 @@ int main(int argc, char** argv) {
                             currentScreen = SCREEN_INSTRUCTIONS;
                         } else if (idx == 2) {
                             playSfx(menuClickSnd);
+                            resetConfirmPending = false;
+                            settingsNotice = "";
                             currentScreen = SCREEN_SETTINGS;
                         } else if (idx == 3) {
                             playSfx(escSnd);
@@ -2714,7 +2908,7 @@ int main(int argc, char** argv) {
                     }
                 } else if (currentScreen == SCREEN_LEVEL_PLAY) {
                     if (kp->code == sf::Keyboard::Key::R) {
-                        startAutoRun();
+                        triggerRunAction();
                     } else if (kp->code == sf::Keyboard::Key::Space || kp->code == sf::Keyboard::Key::S) {
                         autoRunning = false;
                         autoRunFinishPending = false;
@@ -2758,6 +2952,8 @@ int main(int argc, char** argv) {
                                 currentScreen = SCREEN_INSTRUCTIONS;
                             } else if (i == 2) {
                                 playSfx(menuClickSnd);
+                                resetConfirmPending = false;
+                                settingsNotice = "";
                                 currentScreen = SCREEN_SETTINGS;
                             } else if (i == 3) {
                                 playSfx(escSnd);
@@ -2772,15 +2968,52 @@ int main(int argc, char** argv) {
                         currentScreen = SCREEN_MAIN_MENU;
                     }
                 } else if (currentScreen == SCREEN_SETTINGS) {
-                    if (Renderer::isInside(cx, cy, volSliderX - 12.f, volSliderY - 14.f, volSliderW + 24.f, volSliderH + 28.f)) {
+                    if (Renderer::isInside(cx, cy, setRowX, volBoxY, setRowW, volBoxH)) {
                         draggingVolume = true;
+                        resetConfirmPending = false;
+                        settingsNotice = "";
                         updateVolumeFromX(cx);
-                    } else if (Renderer::isInside(cx, cy, fsBtnX, fsBtnY, fsBtnW, fsBtnH)) {
-                        settings.fullscreen = !settings.fullscreen;
-                        saveAppSettings(paths.settingsFile, settings);
-                        configureWindow(settings.fullscreen);
+                    } else if (Renderer::isInside(cx, cy, setRowX, fxRowY, setRowW, setRowH)) {
+                        audioFxEnabled = !audioFxEnabled;
+                        resetConfirmPending = false;
+                        settingsNotice = "";
                         playSfx(menuClickSnd);
+                    } else if (Renderer::isInside(cx, cy, setRowX, badgeRowY, setRowW, setRowH)) {
+                        showNodeBadges = !showNodeBadges;
+                        resetConfirmPending = false;
+                        settingsNotice = "";
+                        playSfx(menuClickSnd);
+                    } else if (Renderer::isInside(cx, cy, setRowX, animRowY, setRowW, setRowH)) {
+                        autoPlayAnimation = !autoPlayAnimation;
+                        resetConfirmPending = false;
+                        settingsNotice = "";
+                        playSfx(menuClickSnd);
+                    } else if (Renderer::isInside(cx, cy, setRowX, fpsRowY, setRowW, setRowH)) {
+                        targetFps = (targetFps == 60) ? 120 : 60;
+                        window.setFramerateLimit(static_cast<unsigned int>(targetFps));
+                        resetConfirmPending = false;
+                        settingsNotice = "";
+                        playSfx(menuClickSnd);
+                    } else if (Renderer::isInside(cx, cy, setRowX, resetRowY, setRowW, setRowH)) {
+                        if (!resetConfirmPending) {
+                            resetConfirmPending = true;
+                            settingsNotice = "Click Reset Progress again to confirm wiping D2 campaign save.";
+                            playSfx(menuClickSnd);
+                        } else {
+                            resetConfirmPending = false;
+                            for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
+                                campaign[i].completed = false;
+                                campaign[i].stars = 0;
+                            }
+                            std::error_code ec;
+                            std::filesystem::remove(paths.saveFile, ec);
+                            persistCampaignProgress();
+                            settingsNotice = "Campaign progress reset (escape_network_save.dat cleared).";
+                            playSfx(escSnd);
+                        }
                     } else if (Renderer::isInside(cx, cy, setRetX, setRetY, setRetW, setRetH)) {
+                        resetConfirmPending = false;
+                        settingsNotice = "";
                         playSfx(escSnd);
                         currentScreen = SCREEN_MAIN_MENU;
                     }
@@ -2801,7 +3034,7 @@ int main(int argc, char** argv) {
                         playSfx(escSnd);
                         currentScreen = SCREEN_CAMPAIGN_MAP;
                     } else if (Renderer::isInside(cx, cy, 900.f, 668.f, 105.f, 42.f)) {
-                        startAutoRun();
+                        triggerRunAction();
                     } else if (Renderer::isInside(cx, cy, 1018.f, 668.f, 105.f, 42.f)) {
                         autoRunning = false;
                         autoRunFinishPending = false;
@@ -2850,8 +3083,13 @@ int main(int argc, char** argv) {
                 curHoverId = 0;
             }
         } else if (currentScreen == SCREEN_SETTINGS) {
-            if (Renderer::isInside(mx, my, fsBtnX, fsBtnY, fsBtnW, fsBtnH)) curHoverId = 0;
-            else if (Renderer::isInside(mx, my, setRetX, setRetY, setRetW, setRetH)) curHoverId = 1;
+            if (Renderer::isInside(mx, my, setRowX, volBoxY, setRowW, volBoxH)) curHoverId = 0;
+            else if (Renderer::isInside(mx, my, setRowX, fxRowY, setRowW, setRowH)) curHoverId = 1;
+            else if (Renderer::isInside(mx, my, setRowX, badgeRowY, setRowW, setRowH)) curHoverId = 2;
+            else if (Renderer::isInside(mx, my, setRowX, animRowY, setRowW, setRowH)) curHoverId = 3;
+            else if (Renderer::isInside(mx, my, setRowX, fpsRowY, setRowW, setRowH)) curHoverId = 4;
+            else if (Renderer::isInside(mx, my, setRowX, resetRowY, setRowW, setRowH)) curHoverId = 5;
+            else if (Renderer::isInside(mx, my, setRetX, setRetY, setRetW, setRetH)) curHoverId = 6;
         } else if (currentScreen == SCREEN_CAMPAIGN_MAP) {
             if (Renderer::isInside(mx, my, 1010.f, 24.f, 220.f, 38.f)) {
                 curHoverId = 100;
