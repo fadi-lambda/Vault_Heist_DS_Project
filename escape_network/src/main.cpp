@@ -62,26 +62,12 @@ static inline float clampFloat(float v, float lo, float hi) {
     return v;
 }
 
-// Aspect-ratio-preserving letterbox view: scales logical canvas to fill the
-// fullscreen window without stretching (black bars on mismatched aspect ratios).
+// Stretch-fill fullscreen view: maps the logical canvas across the full window
+// viewport (0,0 to 1,1) with zero black bars on any monitor aspect ratio.
 static inline sf::View makeLetterboxView(float logicalW, float logicalH,
-                                         unsigned int winW, unsigned int winH) {
+                                         unsigned int /*winW*/, unsigned int /*winH*/) {
     sf::View view(sf::FloatRect({0.f, 0.f}, {logicalW, logicalH}));
-    if (winW == 0 || winH == 0 || logicalW <= 0.f || logicalH <= 0.f) {
-        view.setViewport(sf::FloatRect({0.f, 0.f}, {1.f, 1.f}));
-        return view;
-    }
-    const float winAspect = static_cast<float>(winW) / static_cast<float>(winH);
-    const float logAspect = logicalW / logicalH;
-    float vpW = 1.f, vpH = 1.f, vpX = 0.f, vpY = 0.f;
-    if (winAspect > logAspect) {
-        vpW = logAspect / winAspect;
-        vpX = (1.f - vpW) * 0.5f;
-    } else if (winAspect < logAspect) {
-        vpH = winAspect / logAspect;
-        vpY = (1.f - vpH) * 0.5f;
-    }
-    view.setViewport(sf::FloatRect({vpX, vpY}, {vpW, vpH}));
+    view.setViewport(sf::FloatRect({0.f, 0.f}, {1.f, 1.f}));
     return view;
 }
 
@@ -816,6 +802,7 @@ int main(int argc, char** argv) {
     bool captureEvidence = false;
     bool profileFps = false;
     std::string captureMenusDir;
+    std::string verifyE2eDir;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--capture-evidence") == 0) {
             captureEvidence = true;
@@ -823,6 +810,8 @@ int main(int argc, char** argv) {
             profileFps = true;
         } else if (std::strcmp(argv[i], "--capture-menus") == 0 && i + 1 < argc) {
             captureMenusDir = argv[++i];
+        } else if (std::strcmp(argv[i], "--verify-e2e") == 0 && i + 1 < argc) {
+            verifyE2eDir = argv[++i];
         }
     }
     const bool headlessMode = captureEvidence || profileFps || !captureMenusDir.empty();
@@ -2828,6 +2817,224 @@ int main(int argc, char** argv) {
         }
     };
 
+    auto handleLeftClick = [&](float cx, float cy) {
+        if (currentScreen == SCREEN_MAIN_MENU) {
+            for (int i = 0; i < MENU_ITEM_COUNT; ++i) {
+                float itemY = 300.f + static_cast<float>(i) * 70.f;
+                if (Renderer::isInside(cx, cy, 90.f, itemY - 10.f, 430.f, 54.f)) {
+                    menuSelectedIdx = i;
+                    if (i == 0) {
+                        playSfx(menuClickSnd);
+                        currentScreen = SCREEN_CAMPAIGN_MAP;
+                    } else if (i == 1) {
+                        playSfx(menuClickSnd);
+                        currentScreen = SCREEN_INSTRUCTIONS;
+                    } else if (i == 2) {
+                        playSfx(menuClickSnd);
+                        resetConfirmPending = false;
+                        settingsNotice = "";
+                        currentScreen = SCREEN_SETTINGS;
+                    } else if (i == 3) {
+                        playSfx(escSnd);
+                        window.close();
+                    }
+                    break;
+                }
+            }
+        } else if (currentScreen == SCREEN_INSTRUCTIONS) {
+            if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f - 150.f, 650.f, 300.f, 48.f)) {
+                playSfx(escSnd);
+                currentScreen = SCREEN_MAIN_MENU;
+            }
+        } else if (currentScreen == SCREEN_SETTINGS) {
+            if (Renderer::isInside(cx, cy, setRowX, volBoxY, setRowW, volBoxH)) {
+                draggingVolume = true;
+                resetConfirmPending = false;
+                settingsNotice = "";
+                updateVolumeFromX(cx);
+            } else if (Renderer::isInside(cx, cy, setRowX, fxRowY, setRowW, setRowH)) {
+                audioFxEnabled = !audioFxEnabled;
+                resetConfirmPending = false;
+                settingsNotice = "";
+                playSfx(menuClickSnd);
+            } else if (Renderer::isInside(cx, cy, setRowX, badgeRowY, setRowW, setRowH)) {
+                showNodeBadges = !showNodeBadges;
+                resetConfirmPending = false;
+                settingsNotice = "";
+                playSfx(menuClickSnd);
+            } else if (Renderer::isInside(cx, cy, setRowX, gridRowY, setRowW, setRowH)) {
+                showBgGrid = !showBgGrid;
+                resetConfirmPending = false;
+                settingsNotice = "";
+                playSfx(menuClickSnd);
+            } else if (Renderer::isInside(cx, cy, setRowX, animRowY, setRowW, setRowH)) {
+                autoPlayAnimation = !autoPlayAnimation;
+                resetConfirmPending = false;
+                settingsNotice = "";
+                playSfx(menuClickSnd);
+            } else if (Renderer::isInside(cx, cy, setRowX, fpsRowY, setRowW, setRowH)) {
+                targetFps = (targetFps == 60) ? 120 : 60;
+                window.setFramerateLimit(static_cast<unsigned int>(targetFps));
+                resetConfirmPending = false;
+                settingsNotice = "";
+                playSfx(menuClickSnd);
+            } else if (Renderer::isInside(cx, cy, setRowX, resetRowY, setRowW, setRowH)) {
+                if (!resetConfirmPending) {
+                    resetConfirmPending = true;
+                    settingsNotice = "Click Reset Progress again to confirm wiping D2 campaign save.";
+                    playSfx(menuClickSnd);
+                } else {
+                    resetConfirmPending = false;
+                    for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
+                        campaign[i].completed = false;
+                        campaign[i].stars = 0;
+                    }
+                    std::error_code ec;
+                    std::filesystem::remove(paths.saveFile, ec);
+                    persistCampaignProgress();
+                    settingsNotice = "Campaign progress reset (escape_network_save.dat cleared).";
+                    playSfx(escSnd);
+                }
+            } else if (Renderer::isInside(cx, cy, setRetX, setRetY, setRetW, setRetH)) {
+                resetConfirmPending = false;
+                settingsNotice = "";
+                playSfx(escSnd);
+                currentScreen = SCREEN_MAIN_MENU;
+            }
+        } else if (currentScreen == SCREEN_CAMPAIGN_MAP) {
+            if (Renderer::isInside(cx, cy, 1010.f, 24.f, 220.f, 38.f)) {
+                playSfx(escSnd);
+                currentScreen = SCREEN_MAIN_MENU;
+            } else {
+                int clickedNode = hitTestCampaignNode(cx, cy, CAMPAIGN_COUNT);
+                if (clickedNode >= 0) {
+                    openMission(clickedNode);
+                }
+            }
+        } else if (currentScreen == SCREEN_LEVEL_PLAY) {
+            if (Renderer::isInside(cx, cy, 1060.f, 22.f, 185.f, 38.f)) {
+                autoRunning = false;
+                autoRunFinishPending = false;
+                playSfx(escSnd);
+                currentScreen = SCREEN_CAMPAIGN_MAP;
+            } else if (Renderer::isInside(cx, cy, 900.f, 668.f, 105.f, 42.f)) {
+                triggerRunAction();
+            } else if (Renderer::isInside(cx, cy, 1018.f, 668.f, 105.f, 42.f)) {
+                autoRunning = false;
+                autoRunFinishPending = false;
+                if (playerSel.hasSelection) {
+                    finishMission();
+                } else {
+                    playSfx(campaignClickSnd);
+                    stepSimulation();
+                }
+            } else if (Renderer::isInside(cx, cy, 1136.f, 668.f, 105.f, 42.f)) {
+                openMission(activeCampaignIdx);
+            } else if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12 &&
+                       Renderer::isInside(cx, cy, 900.f, 718.f, 223.f, 36.f)) {
+                level12DfsMode = !level12DfsMode;
+                openMission(activeCampaignIdx);
+            } else if (Renderer::isInside(cx, cy, 860.f, 22.f, 180.f, 38.f) && !activeMeta.hints.empty()) {
+                playSfx(campaignClickSnd);
+                statusText = "Hint: " + activeMeta.hints[hintIdx % activeMeta.hints.size()];
+                hintIdx++;
+            } else {
+                handleCanvasClick(cx, cy);
+            }
+        } else if (currentScreen == SCREEN_RESULT) {
+            if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f - 235.f, 566.f, 215.f, 48.f)) {
+                openMission(activeCampaignIdx);
+            } else if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f + 20.f, 566.f, 215.f, 48.f)) {
+                playSfx(escSnd);
+                currentScreen = SCREEN_CAMPAIGN_MAP;
+            }
+        }
+    };
+
+    if (!verifyE2eDir.empty()) {
+        std::filesystem::path dir(verifyE2eDir);
+        std::filesystem::create_directories(dir);
+        sf::Vector2u wsz = window.getSize();
+        curWinW = wsz.x;
+        curWinH = wsz.y;
+        logicalView = makeLetterboxView(static_cast<float>(WIN_W), static_cast<float>(WIN_H), curWinW, curWinH);
+        window.setView(logicalView);
+        std::cout << "[E2E] Real window size: " << curWinW << "x" << curWinH << "\n";
+
+        auto snapWin = [&](const std::string& name, sf::Image* outImg = nullptr) {
+            window.setView(logicalView);
+            renderFrame(window, -1.f, -1.f);
+            window.display();
+            sf::Texture tex(window.getSize());
+            tex.update(window);
+            sf::Image img = tex.copyToImage();
+            if (!img.saveToFile((dir / name).string())) {
+                std::cerr << "[E2E] Failed to save " << name << "\n";
+            }
+            if (outImg) *outImg = img;
+            std::cout << "[E2E] Saved " << name << " (screen=" << currentScreen
+                      << ", showBgGrid=" << (showBgGrid ? "true" : "false") << ")\n";
+        };
+        auto clickLogicalViaPixels = [&](float lx, float ly, const char* label) {
+            sf::Vector2i phys = window.mapCoordsToPixel({lx, ly}, logicalView);
+            sf::Vector2f mapped = window.mapPixelToCoords(phys, logicalView);
+            std::cout << "[E2E] Click " << label << ": logical(" << lx << "," << ly
+                      << ") -> phys(" << phys.x << "," << phys.y
+                      << ") -> mapped(" << mapped.x << "," << mapped.y << ")\n";
+            handleLeftClick(mapped.x, mapped.y);
+        };
+
+        // 1. Main Menu
+        snapWin("01_live_main_menu.png");
+
+        // 2. Click "3. SETTINGS"
+        clickLogicalViaPixels(200.f, 445.f, "Settings menu item");
+        snapWin("02_live_settings_on.png");
+
+        // 3. Click "Blueprint Grid Overlay: VISIBLE" -> toggle OFF
+        clickLogicalViaPixels(setRowX + setRowW * 0.5f, gridRowY + setRowH * 0.5f, "Blueprint Grid Overlay (OFF)");
+        snapWin("03_live_settings_off.png");
+
+        // 4. Return to Main Menu -> Campaign Map -> Mission 1.1
+        clickLogicalViaPixels(setRetX + setRetW * 0.5f, setRetY + setRetH * 0.5f, "Return to Main Menu");
+        clickLogicalViaPixels(200.f, 305.f, "Start Campaign");
+        snapWin("04_live_campaign_map.png");
+        float n11x = 0.f, n11y = 0.f;
+        getCampaignNodeCenter(0, n11x, n11y);
+        clickLogicalViaPixels(n11x, n11y, "Mission 1.1 node");
+        sf::Image imgOff;
+        snapWin("05_live_level1_1_grid_off.png", &imgOff);
+
+        // 5. Return to Campaign Map -> Main Menu -> Settings -> toggle ON
+        clickLogicalViaPixels(1150.f, 40.f, "Campaign Map [Esc] btn");
+        clickLogicalViaPixels(1120.f, 42.f, "Back to Menu [Esc] btn");
+        clickLogicalViaPixels(200.f, 445.f, "Settings menu item (2)");
+        clickLogicalViaPixels(setRowX + setRowW * 0.5f, gridRowY + setRowH * 0.5f, "Blueprint Grid Overlay (ON)");
+        snapWin("06_live_settings_back_on.png");
+
+        // 6. Return -> Campaign Map -> Mission 1.1
+        clickLogicalViaPixels(setRetX + setRetW * 0.5f, setRetY + setRetH * 0.5f, "Return to Main Menu (2)");
+        clickLogicalViaPixels(200.f, 305.f, "Start Campaign (2)");
+        clickLogicalViaPixels(n11x, n11y, "Mission 1.1 node (2)");
+        sf::Image imgOn;
+        snapWin("07_live_level1_1_grid_on.png", &imgOn);
+
+        // Pixel diff inside graph canvas region
+        sf::Vector2i cTL = window.mapCoordsToPixel({44.f, 108.f}, logicalView);
+        sf::Vector2i cBR = window.mapCoordsToPixel({876.f, 626.f}, logicalView);
+        int diffPixels = 0;
+        for (int py = cTL.y; py < cBR.y; ++py) {
+            for (int px = cTL.x; px < cBR.x; ++px) {
+                sf::Color a = imgOff.getPixel({static_cast<unsigned int>(px), static_cast<unsigned int>(py)});
+                sf::Color b = imgOn.getPixel({static_cast<unsigned int>(px), static_cast<unsigned int>(py)});
+                if (a.r != b.r || a.g != b.g || a.b != b.b) ++diffPixels;
+            }
+        }
+        std::cout << "[E2E] Canvas pixel diff between Grid OFF and Grid ON: " << diffPixels << " pixels\n";
+        window.close();
+        return (diffPixels > 1000) ? 0 : 1;
+    }
+
     while (window.isOpen()) {
         sf::Vector2u curSz = window.getSize();
         if (curSz.x > 0 && curSz.y > 0 && (curSz.x != curWinW || curSz.y != curWinH)) {
@@ -2990,140 +3197,7 @@ int main(int argc, char** argv) {
             if (const auto* mc = event->getIf<sf::Event::MouseButtonPressed>()) {
                 if (mc->button != sf::Mouse::Button::Left) continue;
                 sf::Vector2f clickPos = window.mapPixelToCoords(mc->position, logicalView);
-                float cx = clickPos.x;
-                float cy = clickPos.y;
-
-                if (currentScreen == SCREEN_MAIN_MENU) {
-                    for (int i = 0; i < MENU_ITEM_COUNT; ++i) {
-                        float itemY = 300.f + static_cast<float>(i) * 70.f;
-                        if (Renderer::isInside(cx, cy, 90.f, itemY - 10.f, 430.f, 54.f)) {
-                            menuSelectedIdx = i;
-                            if (i == 0) {
-                                playSfx(menuClickSnd);
-                                currentScreen = SCREEN_CAMPAIGN_MAP;
-                            } else if (i == 1) {
-                                playSfx(menuClickSnd);
-                                currentScreen = SCREEN_INSTRUCTIONS;
-                            } else if (i == 2) {
-                                playSfx(menuClickSnd);
-                                resetConfirmPending = false;
-                                settingsNotice = "";
-                                currentScreen = SCREEN_SETTINGS;
-                            } else if (i == 3) {
-                                playSfx(escSnd);
-                                window.close();
-                            }
-                            break;
-                        }
-                    }
-                } else if (currentScreen == SCREEN_INSTRUCTIONS) {
-                    if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f - 150.f, 650.f, 300.f, 48.f)) {
-                        playSfx(escSnd);
-                        currentScreen = SCREEN_MAIN_MENU;
-                    }
-                } else if (currentScreen == SCREEN_SETTINGS) {
-                    if (Renderer::isInside(cx, cy, setRowX, volBoxY, setRowW, volBoxH)) {
-                        draggingVolume = true;
-                        resetConfirmPending = false;
-                        settingsNotice = "";
-                        updateVolumeFromX(cx);
-                    } else if (Renderer::isInside(cx, cy, setRowX, fxRowY, setRowW, setRowH)) {
-                        audioFxEnabled = !audioFxEnabled;
-                        resetConfirmPending = false;
-                        settingsNotice = "";
-                        playSfx(menuClickSnd);
-                    } else if (Renderer::isInside(cx, cy, setRowX, badgeRowY, setRowW, setRowH)) {
-                        showNodeBadges = !showNodeBadges;
-                        resetConfirmPending = false;
-                        settingsNotice = "";
-                        playSfx(menuClickSnd);
-                    } else if (Renderer::isInside(cx, cy, setRowX, gridRowY, setRowW, setRowH)) {
-                        showBgGrid = !showBgGrid;
-                        resetConfirmPending = false;
-                        settingsNotice = "";
-                        playSfx(menuClickSnd);
-                    } else if (Renderer::isInside(cx, cy, setRowX, animRowY, setRowW, setRowH)) {
-                        autoPlayAnimation = !autoPlayAnimation;
-                        resetConfirmPending = false;
-                        settingsNotice = "";
-                        playSfx(menuClickSnd);
-                    } else if (Renderer::isInside(cx, cy, setRowX, fpsRowY, setRowW, setRowH)) {
-                        targetFps = (targetFps == 60) ? 120 : 60;
-                        window.setFramerateLimit(static_cast<unsigned int>(targetFps));
-                        resetConfirmPending = false;
-                        settingsNotice = "";
-                        playSfx(menuClickSnd);
-                    } else if (Renderer::isInside(cx, cy, setRowX, resetRowY, setRowW, setRowH)) {
-                        if (!resetConfirmPending) {
-                            resetConfirmPending = true;
-                            settingsNotice = "Click Reset Progress again to confirm wiping D2 campaign save.";
-                            playSfx(menuClickSnd);
-                        } else {
-                            resetConfirmPending = false;
-                            for (int i = 0; i < CAMPAIGN_COUNT; ++i) {
-                                campaign[i].completed = false;
-                                campaign[i].stars = 0;
-                            }
-                            std::error_code ec;
-                            std::filesystem::remove(paths.saveFile, ec);
-                            persistCampaignProgress();
-                            settingsNotice = "Campaign progress reset (escape_network_save.dat cleared).";
-                            playSfx(escSnd);
-                        }
-                    } else if (Renderer::isInside(cx, cy, setRetX, setRetY, setRetW, setRetH)) {
-                        resetConfirmPending = false;
-                        settingsNotice = "";
-                        playSfx(escSnd);
-                        currentScreen = SCREEN_MAIN_MENU;
-                    }
-                } else if (currentScreen == SCREEN_CAMPAIGN_MAP) {
-                    if (Renderer::isInside(cx, cy, 1010.f, 24.f, 220.f, 38.f)) {
-                        playSfx(escSnd);
-                        currentScreen = SCREEN_MAIN_MENU;
-                    } else {
-                        int clickedNode = hitTestCampaignNode(cx, cy, CAMPAIGN_COUNT);
-                        if (clickedNode >= 0) {
-                            openMission(clickedNode);
-                        }
-                    }
-                } else if (currentScreen == SCREEN_LEVEL_PLAY) {
-                    if (Renderer::isInside(cx, cy, 1060.f, 22.f, 185.f, 38.f)) {
-                        autoRunning = false;
-                        autoRunFinishPending = false;
-                        playSfx(escSnd);
-                        currentScreen = SCREEN_CAMPAIGN_MAP;
-                    } else if (Renderer::isInside(cx, cy, 900.f, 668.f, 105.f, 42.f)) {
-                        triggerRunAction();
-                    } else if (Renderer::isInside(cx, cy, 1018.f, 668.f, 105.f, 42.f)) {
-                        autoRunning = false;
-                        autoRunFinishPending = false;
-                        if (playerSel.hasSelection) {
-                            finishMission();
-                        } else {
-                            playSfx(campaignClickSnd);
-                            stepSimulation();
-                        }
-                    } else if (Renderer::isInside(cx, cy, 1136.f, 668.f, 105.f, 42.f)) {
-                        openMission(activeCampaignIdx);
-                    } else if (activeCampaignIdx >= 0 && campaign[activeCampaignIdx].levelId == 12 &&
-                               Renderer::isInside(cx, cy, 900.f, 718.f, 223.f, 36.f)) {
-                        level12DfsMode = !level12DfsMode;
-                        openMission(activeCampaignIdx);
-                    } else if (Renderer::isInside(cx, cy, 860.f, 22.f, 180.f, 38.f) && !activeMeta.hints.empty()) {
-                        playSfx(campaignClickSnd);
-                        statusText = "Hint: " + activeMeta.hints[hintIdx % activeMeta.hints.size()];
-                        hintIdx++;
-                    } else {
-                        handleCanvasClick(cx, cy);
-                    }
-                } else if (currentScreen == SCREEN_RESULT) {
-                    if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f - 235.f, 566.f, 215.f, 48.f)) {
-                        openMission(activeCampaignIdx);
-                    } else if (Renderer::isInside(cx, cy, static_cast<float>(WIN_W) * 0.5f + 20.f, 566.f, 215.f, 48.f)) {
-                        playSfx(escSnd);
-                        currentScreen = SCREEN_CAMPAIGN_MAP;
-                    }
-                }
+                handleLeftClick(clickPos.x, clickPos.y);
             }
         }
 

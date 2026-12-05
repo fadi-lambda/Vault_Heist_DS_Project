@@ -128,24 +128,12 @@ static inline void drawSettingsSlidersIcon(sf::RenderTarget& target,
     }
 }
 
+// Stretch-fill fullscreen view: maps the logical canvas across the full window
+// viewport (0,0 to 1,1) with zero black bars on any monitor aspect ratio.
 static inline sf::View makeLetterboxView(float logicalW, float logicalH,
-                                         unsigned int winW, unsigned int winH) {
+                                         unsigned int /*winW*/, unsigned int /*winH*/) {
     sf::View view(sf::FloatRect({0.f, 0.f}, {logicalW, logicalH}));
-    if (winW == 0 || winH == 0 || logicalW <= 0.f || logicalH <= 0.f) {
-        view.setViewport(sf::FloatRect({0.f, 0.f}, {1.f, 1.f}));
-        return view;
-    }
-    const float winAspect = static_cast<float>(winW) / static_cast<float>(winH);
-    const float logAspect = logicalW / logicalH;
-    float vpW = 1.f, vpH = 1.f, vpX = 0.f, vpY = 0.f;
-    if (winAspect > logAspect) {
-        vpW = logAspect / winAspect;
-        vpX = (1.f - vpW) * 0.5f;
-    } else if (winAspect < logAspect) {
-        vpH = winAspect / logAspect;
-        vpY = (1.f - vpH) * 0.5f;
-    }
-    view.setViewport(sf::FloatRect({vpX, vpY}, {vpW, vpH}));
+    view.setViewport(sf::FloatRect({0.f, 0.f}, {1.f, 1.f}));
     return view;
 }
 
