@@ -2469,10 +2469,10 @@ int main(int argc, char** argv) {
             // Draw D1-matching mission_bg.png (with top-left green spotlight + right vault door)
             drawMissionBg();
 
-            const std::string hdrStr = activeMeta.title + "  //  " + activeMeta.conceptText;
+            const std::string& hdrStr = activeMeta.title;
             if (hdrStr != cachedLevelHdrStr) {
                 cachedLevelHdrStr = hdrStr;
-                cachedLevelHdrSize = 17;
+                cachedLevelHdrSize = 18;
                 while (Renderer::measureTextWidth(menuFont, hdrStr, cachedLevelHdrSize, true) > 795.f &&
                        cachedLevelHdrSize > 11) {
                     --cachedLevelHdrSize;
@@ -2481,8 +2481,9 @@ int main(int argc, char** argv) {
             Renderer::drawText(target, &textCache, menuFont, hdrStr, cachedLevelHdrSize, d1Gold(),
                                40.f, 22.f, true, TEXT_ALIGN_LEFT);
 
-            Renderer::drawText(target, &textCache, bodyFont, activeMeta.objective, 13, d1TextBody(),
-                               40.f, 52.f, false, TEXT_ALIGN_LEFT);
+            const std::string objLine = "Objective: " + activeMeta.objective;
+            Renderer::drawText(target, &textCache, bodyFont, objLine, 13, d1TextBody(),
+                               40.f, 56.f, false, TEXT_ALIGN_LEFT);
 
             Renderer::drawButton(target, menuFont, "Hint [H]", 860.f, 22.f, 180.f, 38.f,
                                  Renderer::isInside(mx, my, 860.f, 22.f, 180.f, 38.f),
