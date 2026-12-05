@@ -40,7 +40,13 @@
 
     constexpr unsigned int W = SCREEN_WIDTH;
     constexpr unsigned int H = SCREEN_HEIGHT;
-    sf::RenderWindow window(sf::VideoMode({W, H}), "Vault Heist: The Living Vault");
+    const sf::VideoMode desktopMode = sf::VideoMode::getDesktopMode();
+    sf::RenderWindow window(desktopMode, "Vault Heist: The Living Vault",
+                            sf::Style::None, sf::State::Windowed);
+    window.setPosition({0, 0});
+    sf::View logicalView = makeLetterboxView(static_cast<float>(W), static_cast<float>(H),
+                                             window.getSize().x, window.getSize().y);
+    window.setView(logicalView);
     int targetFps = 60;
     window.setFramerateLimit(static_cast<unsigned int>(targetFps));
 
@@ -381,11 +387,12 @@
     const float LOG_X    = 1185.f, LOG_Y    = 86.f, LOG_W    = 385.f,  LOG_H    = 560.f;
 
     CanvasCamera levelCam, demoCam, sbAvlCam, sbHeapCam, endlessCam;
-    levelCam.init(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, static_cast<float>(W), static_cast<float>(H));
-    demoCam.init(30.f, 110.f, 1140.f, 470.f, static_cast<float>(W), static_cast<float>(H));
-    sbAvlCam.init(30.f, 95.f, 560.f, 540.f, static_cast<float>(W), static_cast<float>(H));
-    sbHeapCam.init(605.f, 95.f, 565.f, 540.f, static_cast<float>(W), static_cast<float>(H));
-    endlessCam.init(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, static_cast<float>(W), static_cast<float>(H));
+    const sf::FloatRect lbVp = logicalView.getViewport();
+    levelCam.init(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, static_cast<float>(W), static_cast<float>(H), lbVp);
+    demoCam.init(30.f, 110.f, 1140.f, 470.f, static_cast<float>(W), static_cast<float>(H), lbVp);
+    sbAvlCam.init(30.f, 95.f, 560.f, 540.f, static_cast<float>(W), static_cast<float>(H), lbVp);
+    sbHeapCam.init(605.f, 95.f, 565.f, 540.f, static_cast<float>(W), static_cast<float>(H), lbVp);
+    endlessCam.init(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, static_cast<float>(W), static_cast<float>(H), lbVp);
 
     // Endless Mode state (Step F)
     EndlessSession endlessSession;

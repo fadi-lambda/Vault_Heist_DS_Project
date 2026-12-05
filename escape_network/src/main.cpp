@@ -62,6 +62,29 @@ static inline float clampFloat(float v, float lo, float hi) {
     return v;
 }
 
+// Aspect-ratio-preserving letterbox view: scales logical canvas to fill the
+// fullscreen window without stretching (black bars on mismatched aspect ratios).
+static inline sf::View makeLetterboxView(float logicalW, float logicalH,
+                                         unsigned int winW, unsigned int winH) {
+    sf::View view(sf::FloatRect({0.f, 0.f}, {logicalW, logicalH}));
+    if (winW == 0 || winH == 0 || logicalW <= 0.f || logicalH <= 0.f) {
+        view.setViewport(sf::FloatRect({0.f, 0.f}, {1.f, 1.f}));
+        return view;
+    }
+    const float winAspect = static_cast<float>(winW) / static_cast<float>(winH);
+    const float logAspect = logicalW / logicalH;
+    float vpW = 1.f, vpH = 1.f, vpX = 0.f, vpY = 0.f;
+    if (winAspect > logAspect) {
+        vpW = logAspect / winAspect;
+        vpX = (1.f - vpW) * 0.5f;
+    } else if (winAspect < logAspect) {
+        vpH = winAspect / logAspect;
+        vpY = (1.f - vpH) * 0.5f;
+    }
+    view.setViewport(sf::FloatRect({vpX, vpY}, {vpW, vpH}));
+    return view;
+}
+
 // Exact same glyph-advance + kerning width measurement as D1's VaultHeist::Ui::textWidth
 static inline float measureAdvanceWidth(const sf::Font& font, const std::string& s,
                                         unsigned int size, bool bold) {
@@ -1736,7 +1759,13 @@ int main(int argc, char** argv) {
             target.draw(scrim);
         };
 
-        target.clear(sf::Color(7, 13, 11));
+        target.clear(sf::Color::Black);
+        {
+            sf::RectangleShape canvasBg({W, H});
+            canvasBg.setPosition({0.f, 0.f});
+            canvasBg.setFillColor(sf::Color(7, 13, 11));
+            target.draw(canvasBg);
+        }
 
         // =====================================================================
         // 1. MAIN MENU (exact match to D1 src/run/run_render.inc SCREEN_MAIN_MENU)
@@ -2738,28 +2767,16 @@ int main(int argc, char** argv) {
     }
 
     // =========================================================================
-    // INTERACTIVE WINDOW LOOP
+    // INTERACTIVE WINDOW LOOP (Borderless Fullscreen + Aspect-Preserving Letterbox View)
     // =========================================================================
-    sf::RenderWindow window;
-    auto configureWindow = [&](bool fullscreen) {
-        if (fullscreen) {
-            window.create(sf::VideoMode::getDesktopMode(), "Vault Heist: The Escape Network",
-                          sf::Style::Default, sf::State::Fullscreen);
-        } else {
-            window.create(sf::VideoMode({WIN_W, WIN_H}), "Vault Heist: The Escape Network",
-                          sf::Style::Default, sf::State::Windowed);
-            sf::Vector2i wp = window.getPosition();
-            if (wp.x < 0 || wp.y < 0) {
-                window.setPosition({wp.x < 0 ? 0 : wp.x, wp.y < 0 ? 0 : wp.y});
-            }
-        }
-        window.setFramerateLimit(static_cast<unsigned int>(targetFps));
-        sf::View logicalView(sf::FloatRect({0.f, 0.f}, {static_cast<float>(WIN_W), static_cast<float>(WIN_H)}));
-        window.setView(logicalView);
-    };
-    // Always launch windowed with OS title bar & minimize/close buttons (matching Vault_Heist.exe).
-    settings.fullscreen = false;
-    configureWindow(false);
+    const sf::VideoMode desktopMode = sf::VideoMode::getDesktopMode();
+    sf::RenderWindow window(desktopMode, "Vault Heist: The Escape Network",
+                            sf::Style::None, sf::State::Windowed);
+    window.setPosition({0, 0});
+    window.setFramerateLimit(static_cast<unsigned int>(targetFps));
+    sf::View logicalView = makeLetterboxView(static_cast<float>(WIN_W), static_cast<float>(WIN_H),
+                                             window.getSize().x, window.getSize().y);
+    window.setView(logicalView);
 
     int lastHoverId = -1;
     int lastHoverScreen = currentScreen;
@@ -2779,10 +2796,13 @@ int main(int argc, char** argv) {
 
     while (window.isOpen()) {
         sf::Vector2u curSz = window.getSize();
-        if (curSz.x > 0 && curSz.y > 0) {
+        if (curSz.x > 0 && curSz.y > 0 && (curSz.x != curWinW || curSz.y != curWinH)) {
             curWinW = curSz.x;
             curWinH = curSz.y;
+            logicalView = makeLetterboxView(static_cast<float>(WIN_W), static_cast<float>(WIN_H), curWinW, curWinH);
         }
+        window.setView(logicalView);
+
         float dt = frameClock.restart().asSeconds();
         fpsFrameAccum++;
         float fpsSec = fpsReportClock.getElapsedTime().asSeconds();
@@ -2816,7 +2836,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        sf::Vector2f mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
+        sf::Vector2f mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window), logicalView);
         float mx = mousePos.x;
         float my = mousePos.y;
 
@@ -2831,7 +2851,7 @@ int main(int argc, char** argv) {
 
             if (const auto* mm = event->getIf<sf::Event::MouseMoved>()) {
                 if (currentScreen == SCREEN_MAIN_MENU) {
-                    sf::Vector2f mp = window.mapPixelToCoords(mm->position);
+                    sf::Vector2f mp = window.mapPixelToCoords(mm->position, logicalView);
                     for (int i = 0; i < MENU_ITEM_COUNT; ++i) {
                         float itemY = 300.f + static_cast<float>(i) * 70.f;
                         if (Renderer::isInside(mp.x, mp.y, 90.f, itemY - 10.f, 430.f, 54.f)) {
@@ -2935,7 +2955,7 @@ int main(int argc, char** argv) {
 
             if (const auto* mc = event->getIf<sf::Event::MouseButtonPressed>()) {
                 if (mc->button != sf::Mouse::Button::Left) continue;
-                sf::Vector2f clickPos = window.mapPixelToCoords(mc->position);
+                sf::Vector2f clickPos = window.mapPixelToCoords(mc->position, logicalView);
                 float cx = clickPos.x;
                 float cy = clickPos.y;
 

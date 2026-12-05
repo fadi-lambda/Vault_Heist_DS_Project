@@ -174,17 +174,30 @@ static inline WindowPlacement captureWindowPlacement(void* nativeHandle) {
     return wp;
 }
 
-static inline void restoreWindowForeground(void* nativeHandle, bool maximized) {
+static inline void restoreWindowForeground(void* nativeHandle, const WindowPlacement& placement) {
 #ifdef _WIN32
     if (nativeHandle != nullptr) {
         HWND hwnd = static_cast<HWND>(nativeHandle);
-        ShowWindow(hwnd, maximized ? SW_SHOWMAXIMIZED : SW_SHOW);
+        if (placement.valid) {
+            SetWindowPos(hwnd, HWND_TOP,
+                         placement.x, placement.y,
+                         placement.width, placement.height,
+                         SWP_SHOWWINDOW);
+        } else {
+            ShowWindow(hwnd, placement.maximized ? SW_SHOWMAXIMIZED : SW_SHOW);
+        }
         SetForegroundWindow(hwnd);
     }
 #else
     (void)nativeHandle;
-    (void)maximized;
+    (void)placement;
 #endif
+}
+
+static inline void restoreWindowForeground(void* nativeHandle, bool maximized) {
+    WindowPlacement wp;
+    wp.maximized = maximized;
+    restoreWindowForeground(nativeHandle, wp);
 }
 
 struct ChildProcess {

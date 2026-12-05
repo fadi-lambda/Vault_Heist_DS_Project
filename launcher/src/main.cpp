@@ -128,6 +128,27 @@ static inline void drawSettingsSlidersIcon(sf::RenderTarget& target,
     }
 }
 
+static inline sf::View makeLetterboxView(float logicalW, float logicalH,
+                                         unsigned int winW, unsigned int winH) {
+    sf::View view(sf::FloatRect({0.f, 0.f}, {logicalW, logicalH}));
+    if (winW == 0 || winH == 0 || logicalW <= 0.f || logicalH <= 0.f) {
+        view.setViewport(sf::FloatRect({0.f, 0.f}, {1.f, 1.f}));
+        return view;
+    }
+    const float winAspect = static_cast<float>(winW) / static_cast<float>(winH);
+    const float logAspect = logicalW / logicalH;
+    float vpW = 1.f, vpH = 1.f, vpX = 0.f, vpY = 0.f;
+    if (winAspect > logAspect) {
+        vpW = logAspect / winAspect;
+        vpX = (1.f - vpW) * 0.5f;
+    } else if (winAspect < logAspect) {
+        vpH = winAspect / logAspect;
+        vpY = (1.f - vpH) * 0.5f;
+    }
+    view.setViewport(sf::FloatRect({vpX, vpY}, {vpW, vpH}));
+    return view;
+}
+
 } // namespace
 
 int main() {
@@ -139,14 +160,13 @@ int main() {
     const VaultLauncher::LauncherPaths paths = VaultLauncher::resolvePaths();
     int volumePct = VaultLauncher::loadVolumeSetting(paths.settingsFile, 35);
 
-    sf::RenderWindow window(sf::VideoMode({W, H}), "Vault Heist: Launcher",
-                            sf::Style::Default, sf::State::Windowed);
-    {
-        sf::Vector2i wp = window.getPosition();
-        if (wp.x < 0 || wp.y < 0) {
-            window.setPosition({wp.x < 0 ? 0 : wp.x, wp.y < 0 ? 0 : wp.y});
-        }
-    }
+    const sf::VideoMode desktopMode = sf::VideoMode::getDesktopMode();
+    sf::RenderWindow window(desktopMode, "Vault Heist: Launcher",
+                            sf::Style::None, sf::State::Windowed);
+    window.setPosition({0, 0});
+    sf::View logicalView = makeLetterboxView(static_cast<float>(W), static_cast<float>(H),
+                                             window.getSize().x, window.getSize().y);
+    window.setView(logicalView);
     window.setFramerateLimit(60);
 
     // Fonts (same files as Vault_Heist)
@@ -297,9 +317,9 @@ int main() {
         if (VaultLauncher::launchSiblingExe(paths, exeName, placement, activeChild, err, "--skip-splash")) {
             VaultLauncher::waitAndPositionChildWindow(activeChild, placement);
 
-            // Restore launcher window back on the two-card screen
+            // Restore launcher window back on the two-card screen at exact fullscreen placement
             window.setVisible(true);
-            VaultLauncher::restoreWindowForeground(window.getNativeHandle(), placement.maximized);
+            VaultLauncher::restoreWindowForeground(window.getNativeHandle(), placement);
             window.requestFocus();
 
             // Drain any stale events queued while hidden and reset frame delta
@@ -315,7 +335,7 @@ int main() {
             statusColor = Ui::green();
         } else {
             window.setVisible(true);
-            VaultLauncher::restoreWindowForeground(window.getNativeHandle(), placement.maximized);
+            VaultLauncher::restoreWindowForeground(window.getNativeHandle(), placement);
             if (pausedBgm && bgmLoaded) {
                 bgm.play();
             }
@@ -399,6 +419,9 @@ int main() {
                         settingsOpen = false;
                         draggingSlider = false;
                         playSfx(escSnd);
+                    } else {
+                        playSfx(escSnd);
+                        window.close();
                     }
                 } else if (kp->code == sf::Keyboard::Key::Enter) {
                     if (demoPromptOpen) {
@@ -411,7 +434,7 @@ int main() {
                 }
             } else if (const auto* mp = ev->getIf<sf::Event::MouseButtonPressed>()) {
                 if (mp->button == sf::Mouse::Button::Left) {
-                    sf::Vector2f pos = window.mapPixelToCoords(mp->position);
+                    sf::Vector2f pos = window.mapPixelToCoords(mp->position, logicalView);
                     float mx = pos.x;
                     float my = pos.y;
 
@@ -476,7 +499,14 @@ int main() {
 
         // --- RENDER SPLASH SCREEN (shown once at startup; exact visual pattern from D1 SCREEN_SPLASH) ---
         if (currentScreen == LAUNCHER_SCREEN_SPLASH) {
-            window.clear(Ui::bgNavy());
+            window.clear(sf::Color::Black);
+            window.setView(logicalView);
+            {
+                sf::RectangleShape canvasBg({static_cast<float>(W), static_cast<float>(H)});
+                canvasBg.setPosition({0.f, 0.f});
+                canvasBg.setFillColor(Ui::bgNavy());
+                window.draw(canvasBg);
+            }
             if (vaultBgSprite.has_value()) {
                 window.draw(*vaultBgSprite);
             }
@@ -531,7 +561,7 @@ int main() {
         }
 
         // Track mouse position in logical coordinates
-        sf::Vector2f mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
+        sf::Vector2f mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window), logicalView);
         float mx = mousePos.x;
         float my = mousePos.y;
 
@@ -555,7 +585,14 @@ int main() {
         }
 
         // --- RENDER ---
-        window.clear(Ui::bgNavy());
+        window.clear(sf::Color::Black);
+        window.setView(logicalView);
+        {
+            sf::RectangleShape canvasBg({static_cast<float>(W), static_cast<float>(H)});
+            canvasBg.setPosition({0.f, 0.f});
+            canvasBg.setFillColor(Ui::bgNavy());
+            window.draw(canvasBg);
+        }
 
         if (vaultBgSprite.has_value()) {
             window.draw(*vaultBgSprite);

@@ -11,22 +11,31 @@
 
         auto mapHoverToCam = [&](const CanvasCamera& cam, float sx, float sy, sf::Vector2f& outW) -> bool {
             if (!cam.containsPixel(sx, sy)) return false;
-            outW = window.mapPixelToCoords({static_cast<int>(sx), static_cast<int>(sy)}, cam.view);
+            sf::Vector2i px = window.mapCoordsToPixel({sx, sy}, logicalView);
+            outW = window.mapPixelToCoords(px, cam.view);
             return true;
         };
         auto drawCamTooltip = [&](const CanvasCamera& cam, const LayoutResult& layout, int hoveredNodeId) {
             if (hoveredNodeId < 0) return;
             int hIdx = layout.findNodeIndexById(hoveredNodeId);
             if (hIdx < 0) return;
-            sf::Vector2i sp = window.mapCoordsToPixel({layout.nodes[hIdx].x, layout.nodes[hIdx].y}, cam.view);
-            if (cam.containsPixel(static_cast<float>(sp.x), static_cast<float>(sp.y))) {
+            sf::Vector2i px = window.mapCoordsToPixel({layout.nodes[hIdx].x, layout.nodes[hIdx].y}, cam.view);
+            sf::Vector2f sp = window.mapPixelToCoords(px, logicalView);
+            if (cam.containsPixel(sp.x, sp.y)) {
                 guiRenderer.drawNodeTooltip(window, font, layout, hoveredNodeId,
                                             static_cast<float>(W), static_cast<float>(H),
-                                            static_cast<float>(sp.x), static_cast<float>(sp.y));
+                                            sp.x, sp.y);
             }
         };
 
-        window.clear(Ui::bgNavy());
+        window.clear(sf::Color::Black);
+        window.setView(logicalView);
+        {
+            sf::RectangleShape canvasBg({static_cast<float>(W), static_cast<float>(H)});
+            canvasBg.setPosition({0.f, 0.f});
+            canvasBg.setFillColor(Ui::bgNavy());
+            window.draw(canvasBg);
+        }
         if (showBgGrid && currentScreen != SCREEN_MAIN_MENU &&
             currentScreen != SCREEN_SPLASH && currentScreen != SCREEN_CAMPAIGN_MAP &&
             currentScreen != SCREEN_SETTINGS && currentScreen != SCREEN_LEADERBOARD &&
@@ -788,7 +797,7 @@
                 if ((lid != LEVEL_1_2 || act1Reconstructed) && (dragDrop.tokenCount() > 0 || dragDrop.slotCount() > 0)) {
                     DragDropView::draw(window, font, dragDrop, &uiCache);
                 }
-                window.setView(window.getDefaultView());
+                window.setView(logicalView);
 
                 Ui::text(window, font, levelCam.zoomText(), 11, Ui::textMuted(),
                          CANVAS_X + 12.f, CANVAS_Y + 6.f, false, &uiCache);
@@ -1233,7 +1242,7 @@
             if (showBgGrid) guiRenderer.drawCanvasGrid(window, sbHeapCam.view);
             guiRenderer.drawHeapLayout(window, font, sbHeapL, sbHeapHl, 619.f, 555.f);
 
-            window.setView(window.getDefaultView());
+            window.setView(logicalView);
             Ui::text(window, font, sbAvlCam.zoomText(), 10, Ui::textMuted(), 40.f, 100.f, false, &uiCache);
             Ui::text(window, font, sbHeapCam.zoomText(), 10, Ui::textMuted(), 615.f, 100.f, false, &uiCache);
             drawCamTooltip(sbAvlCam, sbAvlL, sbAvlHl.hoveredNodeId);
@@ -1296,7 +1305,7 @@
             window.setView(demoCam.view);
             if (showBgGrid) guiRenderer.drawCanvasGrid(window, demoCam.view);
             guiRenderer.drawTreeLayout(window, font, drawL, hl, false, true);
-            window.setView(window.getDefaultView());
+            window.setView(logicalView);
             Ui::text(window, font, demoCam.zoomText(), 11, Ui::textMuted(), 42.f, 116.f, false, &uiCache);
             drawCamTooltip(demoCam, drawL, hl.hoveredNodeId);
 
@@ -1360,7 +1369,7 @@
             window.setView(demoCam.view);
             if (showBgGrid) guiRenderer.drawCanvasGrid(window, demoCam.view);
             guiRenderer.drawTreeLayout(window, font, drawL, hl, false, true);
-            window.setView(window.getDefaultView());
+            window.setView(logicalView);
             Ui::text(window, font, demoCam.zoomText(), 11, Ui::textMuted(), 42.f, 116.f, false, &uiCache);
             drawCamTooltip(demoCam, drawL, hl.hoveredNodeId);
 
@@ -1675,7 +1684,7 @@
             window.setView(endlessCam.view);
             if (showBgGrid) guiRenderer.drawCanvasGrid(window, endlessCam.view);
             guiRenderer.drawTreeLayout(window, font, drawL, hl, true, false);
-            window.setView(window.getDefaultView());
+            window.setView(logicalView);
             Ui::text(window, font, endlessCam.zoomText(), 11, Ui::textMuted(),
                      CANVAS_X + 12.f, CANVAS_Y + 6.f, false, &uiCache);
             drawCamTooltip(endlessCam, drawL, hl.hoveredNodeId);

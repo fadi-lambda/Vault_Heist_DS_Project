@@ -48,9 +48,10 @@
         }
 
         sf::Vector2i mPos = sf::Mouse::getPosition(window);
+        sf::Vector2f mLogical = window.mapPixelToCoords(mPos, logicalView);
         UiInput in;
-        in.mx = static_cast<float>(mPos.x);
-        in.my = static_cast<float>(mPos.y);
+        in.mx = mLogical.x;
+        in.my = mLogical.y;
         in.down = sf::Mouse::isButtonPressed(sf::Mouse::Button::Left);
 
         if (draggingSpeedSlider) updateSpeedFromMouse(in.mx, sliderPanelX, sliderPanelW);
@@ -85,7 +86,7 @@
             if (event->is<sf::Event::Closed>()) { doSaveGame(); window.close(); }
             if (const auto* mm = event->getIf<sf::Event::MouseMoved>()) {
                 if (currentScreen == SCREEN_MAIN_MENU) {
-                    sf::Vector2f mp = window.mapPixelToCoords(mm->position);
+                    sf::Vector2f mp = window.mapPixelToCoords(mm->position, logicalView);
                     for (int i = 0; i < 6; ++i) {
                         float itemY = 300.f + static_cast<float>(i) * 70.f;
                         if (Ui::inside(mp.x, mp.y, 90.f, itemY - 10.f, 430.f, 54.f)) {
@@ -116,15 +117,15 @@
             if (const auto* mw = event->getIf<sf::Event::MouseWheelScrolled>()) {
                 if (mw->wheel == sf::Mouse::Wheel::Vertical) {
                     if (currentScreen == SCREEN_LEVEL_PLAY && !showingBriefing) {
-                        levelCam.handleZoom(window, mw->position, mw->delta);
+                        levelCam.handleZoom(window, mw->position, mw->delta, logicalView);
                     } else if (currentScreen == SCREEN_ENDLESS) {
-                        endlessCam.handleZoom(window, mw->position, mw->delta);
+                        endlessCam.handleZoom(window, mw->position, mw->delta, logicalView);
                     } else if (currentScreen == SCREEN_SANDBOX) {
-                        if (!sbAvlCam.handleZoom(window, mw->position, mw->delta)) {
-                            sbHeapCam.handleZoom(window, mw->position, mw->delta);
+                        if (!sbAvlCam.handleZoom(window, mw->position, mw->delta, logicalView)) {
+                            sbHeapCam.handleZoom(window, mw->position, mw->delta, logicalView);
                         }
                     } else if (currentScreen == SCREEN_ACT1_DEMO || currentScreen == SCREEN_ACT2_DEMO) {
-                        demoCam.handleZoom(window, mw->position, mw->delta);
+                        demoCam.handleZoom(window, mw->position, mw->delta, logicalView);
                     }
                 }
             }
@@ -378,8 +379,9 @@
             }
 
             if (const auto* mc = event->getIf<sf::Event::MouseButtonPressed>()) {
-                float mx = static_cast<float>(mc->position.x);
-                float my = static_cast<float>(mc->position.y);
+                sf::Vector2f mcLogical = window.mapPixelToCoords(mc->position, logicalView);
+                float mx = mcLogical.x;
+                float my = mcLogical.y;
                 bool isLeft   = (mc->button == sf::Mouse::Button::Left);
                 bool isPanBtn = (mc->button == sf::Mouse::Button::Right || mc->button == sf::Mouse::Button::Middle);
 
