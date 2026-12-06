@@ -491,8 +491,8 @@ void buildMissionSimulation(int levelId,
     }
     else if (levelId == 12) {
         sim.algorithmName = level12UseDfs ? "DFS + Components + Cycle" : "BFS + Components + Cycle";
-        std::vector<TraversalStep> tSteps;
-        std::vector<int> order = level12UseDfs
+        DynArray<TraversalStep> tSteps;
+        DynArray<int> order = level12UseDfs
             ? Level1_2::runDfs(graph, Level1_2::DEFAULT_START_VERTEX, tSteps)
             : Level1_2::runBfs(graph, Level1_2::DEFAULT_START_VERTEX, tSteps);
         ScoutReport rep = Level1_2::scout(graph, Level1_2::DEFAULT_START_VERTEX);
@@ -709,7 +709,7 @@ void buildMissionSimulation(int levelId,
         sim.algorithmName = "Bridges & Articulation Points";
         WeakPointReport rep = Level5_1::analyzeWeakPoints(graph);
 
-        std::vector<int> bIds;
+        DynArray<int> bIds;
         for (std::size_t i = 0; i < rep.bridges.size() && sim.stepCount < MissionSimulation::MAX_STEPS; ++i) {
             bIds.push_back(rep.bridges[i].id);
             SimStep& st = sim.steps[sim.stepCount++];
@@ -722,7 +722,7 @@ void buildMissionSimulation(int levelId,
             st.detail = "Bridges found: " + std::to_string(i + 1) + "/" + std::to_string(rep.bridges.size());
         }
 
-        std::vector<int> apIds;
+        DynArray<int> apIds;
         for (std::size_t i = 0; i < rep.articulationPoints.size() && sim.stepCount < MissionSimulation::MAX_STEPS; ++i) {
             int ap = rep.articulationPoints[i];
             apIds.push_back(ap);
@@ -752,7 +752,7 @@ void buildMissionSimulation(int levelId,
         EscapeCapacityReport rep = Level5_2::computeEscapeCapacity(
             graph, Level5_2::DEFAULT_SOURCE_VERTEX, Level5_2::DEFAULT_TARGET_VERTEX);
 
-        std::vector<int> cutIds;
+        DynArray<int> cutIds;
         for (std::size_t i = 0; i < rep.minCutEdges.size() && sim.stepCount < MissionSimulation::MAX_STEPS; ++i) {
             cutIds.push_back(rep.minCutEdges[i].id);
             SimStep& st = sim.steps[sim.stepCount++];
@@ -1103,7 +1103,7 @@ int main(int argc, char** argv) {
                 visuals.vertexBadges[i] = "deg:" + std::to_string(graph.getNeighbors(i).size());
             }
         } else if (levelId == Level1_2::LEVEL_ID) {
-            std::vector<std::vector<int>> comps = graph.getConnectedComponents();
+            DynArray<DynArray<int>> comps = graph.getConnectedComponents();
             for (std::size_t c = 0; c < comps.size(); ++c) {
                 for (std::size_t j = 0; j < comps[c].size(); ++j) {
                     int vid = comps[c][j];
@@ -1289,7 +1289,7 @@ int main(int argc, char** argv) {
                 };
             } else {
                 GraphSummary gs = Level1_1::getSummary(activeGraph);
-                std::vector<int> summarySeq;
+                DynArray<int> summarySeq;
                 summarySeq.push_back(gs.vertexCount);
                 summarySeq.push_back(gs.edgeCount);
                 summarySeq.push_back(gs.connected ? 1 : 0);
@@ -1298,22 +1298,22 @@ int main(int argc, char** argv) {
             }
         } else if (lid == Level1_2::LEVEL_ID || lid == Level2_1::LEVEL_ID ||
                    lid == Level2_2::LEVEL_ID || lid == Level4_1::LEVEL_ID) {
-            std::vector<int> seq;
+            DynArray<int> seq;
             for (int i = 0; i < playerSel.vertexCount; ++i) seq.push_back(playerSel.vertices[i]);
             vr = validator.validateSubmission(activeGraph, seq);
         } else if (lid == Level3_1::LEVEL_ID || lid == Level3_2::LEVEL_ID) {
-            std::vector<int> seq;
+            DynArray<int> seq;
             for (int i = 0; i < playerSel.edgeCount; ++i) seq.push_back(playerSel.edges[i]);
             vr = validator.validateSubmission(activeGraph, seq);
         } else if (lid == Level4_2::LEVEL_ID) {
-            std::vector<int> cols;
+            DynArray<int> cols;
             const int n = activeGraph.getVertexCount();
             for (int i = 0; i < n && i < PlayerSelection::MAX_COLORS; ++i) {
                 cols.push_back(playerSel.colors[i]);
             }
             vr = validator.validateSubmission(activeGraph, cols);
         } else if (lid == Level5_1::LEVEL_ID) {
-            std::vector<int> packed;
+            DynArray<int> packed;
             packed.push_back(playerSel.edgeCount);
             for (int i = 0; i < playerSel.edgeCount; ++i) packed.push_back(playerSel.edges[i]);
             for (int i = 0; i < playerSel.vertexCount; ++i) packed.push_back(playerSel.vertices[i]);
@@ -1323,7 +1323,7 @@ int main(int argc, char** argv) {
                 vr = ValidationResult{false, "No min-cut edges selected (clicked vertices/edges did not form a valid min-cut)."};
             } else {
                 double cutCap = 0.0;
-                std::vector<int> cutIds;
+                DynArray<int> cutIds;
                 for (int i = 0; i < playerSel.edgeCount; ++i) {
                     int eid = playerSel.edges[i];
                     cutIds.push_back(eid);

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -34,7 +34,7 @@ public:
 
     ValidationResult validateStep(const Graph& graph, int id) const;
     ValidationResult validateSubmission(const Graph& graph,
-                                        const std::vector<int>& sequence) const;
+                                        const DynArray<int>& sequence) const;
 
     // §7.1 Independent Correctness Validators (no std::vector, no enum, no globals)
     ValidationResult validateTraversal(const Graph& graph,
@@ -68,13 +68,13 @@ public:
 
     // Level 5.1 auxiliary check (delegates to Level5_1::verifyWeakPoints).
     ValidationResult validateWeakPoints(const Graph& graph,
-                                        const std::vector<int>& bridgeEdgeIds,
-                                        const std::vector<int>& articulationVertexIds) const;
+                                        const DynArray<int>& bridgeEdgeIds,
+                                        const DynArray<int>& articulationVertexIds) const;
 
     // Level 5.2 auxiliary check (delegates to Level5_2::verifyEscapeCapacity).
     ValidationResult validateMaxFlow(const Graph& graph,
                                      double playerMaxFlow,
-                                     const std::vector<int>& playerCutEdgeIds = {}) const;
+                                     const DynArray<int>& playerCutEdgeIds = {}) const;
 
     void reset();
 

@@ -20,7 +20,7 @@ void StatePanel::applyTraversalStep(const TraversalStep& step, int stepIndex) {
     data.label = step.label;
 }
 
-void StatePanel::setDistances(const std::vector<double>& distances) {
+void StatePanel::setDistances(const DynArray<double>& distances) {
     data.distances = distances;
 }
 

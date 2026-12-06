@@ -7,18 +7,18 @@ bool Level1_2::loadPredefinedGraph(Graph& outGraph, LevelMetadata& outMeta, std:
     return manager.loadLevelById(LEVEL_ID, outGraph, outMeta, err);
 }
 
-std::vector<int> Level1_2::runBfs(const Graph& graph, int startVertexId, std::vector<TraversalStep>& outSteps) {
+DynArray<int> Level1_2::runBfs(const Graph& graph, int startVertexId, DynArray<TraversalStep>& outSteps) {
     return bfsOrder(graph, startVertexId, outSteps);
 }
 
-std::vector<int> Level1_2::runDfs(const Graph& graph, int startVertexId, std::vector<TraversalStep>& outSteps) {
+DynArray<int> Level1_2::runDfs(const Graph& graph, int startVertexId, DynArray<TraversalStep>& outSteps) {
     return dfsOrder(graph, startVertexId, outSteps);
 }
 
-std::vector<int> Level1_2::getUnreachableFrom(const Graph& graph, int startVertexId) {
-    std::vector<int> unreachable;
+DynArray<int> Level1_2::getUnreachableFrom(const Graph& graph, int startVertexId) {
+    DynArray<int> unreachable;
     const int n = graph.getVertexCount();
-    std::vector<bool> reached(n, false);
+    DynArray<bool> reached(n, false);
     for (int v : bfsOrder(graph, startVertexId)) {
         reached[v] = true;
     }
@@ -43,11 +43,11 @@ ScoutReport Level1_2::scout(const Graph& graph, int startVertexId) {
     return report;
 }
 
-bool Level1_2::verifyBfsOrder(const Graph& graph, int startVertexId, const std::vector<int>& answer) {
+bool Level1_2::verifyBfsOrder(const Graph& graph, int startVertexId, const DynArray<int>& answer) {
     return answer == bfsOrder(graph, startVertexId);
 }
 
-bool Level1_2::verifyDfsOrder(const Graph& graph, int startVertexId, const std::vector<int>& answer) {
+bool Level1_2::verifyDfsOrder(const Graph& graph, int startVertexId, const DynArray<int>& answer) {
     return answer == dfsOrder(graph, startVertexId);
 }
 

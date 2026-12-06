@@ -21,7 +21,7 @@ TunnelPlanReport Level3_1::computeTunnelPlan(const Graph& graph) {
     return report;
 }
 
-bool Level3_1::verifyPlayerSelection(const Graph& graph, const std::vector<int>& edgeIds) {
+bool Level3_1::verifyPlayerSelection(const Graph& graph, const DynArray<int>& edgeIds) {
     const int n = graph.getVertexCount();
     if (n == 0 || static_cast<int>(edgeIds.size()) != n - 1) {
         return false;
@@ -32,7 +32,7 @@ bool Level3_1::verifyPlayerSelection(const Graph& graph, const std::vector<int>&
     }
 
     UnionFind uf(n);
-    std::vector<bool> used(graph.getEdgeCount(), false);
+    DynArray<bool> used(graph.getEdgeCount(), false);
     double total = 0.0;
     for (int id : edgeIds) {
         const Edge* e = graph.getEdge(id);

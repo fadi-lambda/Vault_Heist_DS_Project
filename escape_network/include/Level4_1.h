@@ -4,7 +4,7 @@
 #include "GraphAlgorithms.h"
 #include "LevelManager.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -13,7 +13,7 @@ namespace EscapeNetwork {
 // Pure logic; no SFML dependency. Multiple valid topological orders may exist,
 // so validation checks DAG ordering invariants rather than exact-matching one order.
 struct HeistScheduleReport {
-    std::vector<int> order;
+    DynArray<int> order;
     bool hasCycle = false;
 };
 
@@ -29,7 +29,7 @@ public:
     // True if `order` is a permutation of all vertices [0, V) such that for
     // every directed edge u -> v, u appears strictly before v in `order`.
     // Returns false if any edge in `graph` is undirected.
-    static bool isValidTopologicalOrder(const Graph& graph, const std::vector<int>& order);
+    static bool isValidTopologicalOrder(const Graph& graph, const DynArray<int>& order);
 };
 
 } // namespace EscapeNetwork

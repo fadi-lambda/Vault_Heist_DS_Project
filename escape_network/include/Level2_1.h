@@ -4,7 +4,7 @@
 #include "GraphAlgorithms.h"
 #include "LevelManager.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -16,7 +16,7 @@ struct EscapeRouteReport {
     bool rejectedNegativeWeight = false;
     bool reachable = false;
     double shortestDistance = 0.0;   // valid only if reachable
-    std::vector<int> path;           // source ... target, empty if unreachable/rejected
+    DynArray<int> path;           // source ... target, empty if unreachable/rejected
 };
 
 class Level2_1 {
@@ -32,14 +32,14 @@ public:
 
     // Cost of following `path` edge by edge (cheapest parallel edge, direction
     // respected). Returns false if the path is empty or uses a missing edge.
-    static bool pathCost(const Graph& graph, const std::vector<int>& path, double& outCost);
+    static bool pathCost(const Graph& graph, const DynArray<int>& path, double& outCost);
 
     // True if `path` is a valid source->target route whose cost equals the
     // Dijkstra shortest distance. Always false on negative-weight graphs.
     static bool verifyPlayerPath(const Graph& graph,
                                  int sourceVertexId,
                                  int targetVertexId,
-                                 const std::vector<int>& path);
+                                 const DynArray<int>& path);
 };
 
 } // namespace EscapeNetwork

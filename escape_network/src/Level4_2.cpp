@@ -15,7 +15,7 @@ CrewAssignmentReport Level4_2::checkCrewAssignment(const Graph& graph) {
     return report;
 }
 
-bool Level4_2::verifyCrewSplit(const Graph& graph, const std::vector<int>& assignment) {
+bool Level4_2::verifyCrewSplit(const Graph& graph, const DynArray<int>& assignment) {
     const int n = graph.getVertexCount();
     if (static_cast<int>(assignment.size()) != n) {
         return false;

@@ -4,7 +4,7 @@
 #include "GraphAlgorithms.h"
 #include "LevelManager.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -13,7 +13,7 @@ namespace EscapeNetwork {
 // logic. Disconnected-graph behavior follows the rule documented on PrimResult
 // in GraphAlgorithms.h (flag + spanning forest); exercised in unit tests only.
 struct PowerGridReport {
-    std::vector<Edge> mstEdges;
+    DynArray<Edge> mstEdges;
     double totalWeight = 0.0;
     bool graphDisconnected = false;
 };
@@ -31,7 +31,7 @@ public:
     // True if the player's chosen edge ids form a spanning tree (V-1 distinct,
     // valid edges, acyclic, connecting every vertex) whose total weight equals
     // the Prim MST weight. Always false on a disconnected graph.
-    static bool verifyPlayerSelection(const Graph& graph, const std::vector<int>& edgeIds);
+    static bool verifyPlayerSelection(const Graph& graph, const DynArray<int>& edgeIds);
 };
 
 } // namespace EscapeNetwork

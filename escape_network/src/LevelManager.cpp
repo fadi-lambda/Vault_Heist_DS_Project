@@ -1,7 +1,6 @@
 #include "LevelManager.h"
 #include "Json.h"
 #include <fstream>
-#include <unordered_map>
 
 namespace EscapeNetwork {
 
@@ -47,7 +46,7 @@ bool LevelManager::loadLevelFromJson(const std::string& path,
     }
 
     Graph graph;
-    std::unordered_map<int, int> jsonIdToGraphId;
+    IntMap jsonIdToGraphId;
 
     for (int i = 0; i < verticesVal->size(); ++i) {
         const JsonValue* v = verticesVal->at(i);
@@ -61,14 +60,14 @@ bool LevelManager::loadLevelFromJson(const std::string& path,
         const float x = static_cast<float>(v->getDouble("x", 0.0));
         const float y = static_cast<float>(v->getDouble("y", 0.0));
 
-        if (jsonIdToGraphId.find(jsonId) != jsonIdToGraphId.end()) {
+        if (jsonIdToGraphId.contains(jsonId)) {
             err = path + ": duplicate vertex id " + std::to_string(jsonId);
             delete root;
             return false;
         }
 
         const int graphId = graph.addVertex(label, x, y);
-        jsonIdToGraphId[jsonId] = graphId;
+        jsonIdToGraphId.set(jsonId, graphId);
     }
 
     const JsonValue* edgesVal = root->get("edges");
@@ -92,9 +91,10 @@ bool LevelManager::loadLevelFromJson(const std::string& path,
             }
             const int fromJsonId = e->getInt("from", -1);
             const int toJsonId   = e->getInt("to", -1);
-            auto fromIt = jsonIdToGraphId.find(fromJsonId);
-            auto toIt   = jsonIdToGraphId.find(toJsonId);
-            if (fromIt == jsonIdToGraphId.end() || toIt == jsonIdToGraphId.end()) {
+            int fromGraphId = -1;
+            int toGraphId   = -1;
+            if (!jsonIdToGraphId.tryGet(fromJsonId, fromGraphId) ||
+                !jsonIdToGraphId.tryGet(toJsonId, toGraphId)) {
                 err = path + ": edge at index " + std::to_string(i) + " references unknown vertex";
                 delete root;
                 return false;
@@ -104,7 +104,7 @@ bool LevelManager::loadLevelFromJson(const std::string& path,
             const double capacity = e->getDouble("capacity", 0.0);
             const bool directed   = e->getBool("directed", false);
 
-            graph.addEdge(fromIt->second, toIt->second, weight, capacity, directed);
+            graph.addEdge(fromGraphId, toGraphId, weight, capacity, directed);
         }
     }
 

@@ -2,7 +2,7 @@
 
 #include "GraphAlgorithms.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -14,11 +14,11 @@ struct StatePanelData {
     int totalSteps = 0;
 
     int currentVertexId = -1;
-    std::vector<int> frontierVertexIds;
-    std::vector<int> visitedVertexIds;
+    DynArray<int> frontierVertexIds;
+    DynArray<int> visitedVertexIds;
     std::string label;                       // current step description
 
-    std::vector<double> distances;           // per-vertex cost so far (empty if N/A; +inf = unreached)
+    DynArray<double> distances;           // per-vertex cost so far (empty if N/A; +inf = unreached)
 };
 
 class StatePanel {
@@ -28,7 +28,7 @@ public:
     void reset();
     void setAlgorithm(const std::string& algorithmName, int totalSteps);
     void applyTraversalStep(const TraversalStep& step, int stepIndex);
-    void setDistances(const std::vector<double>& distances);
+    void setDistances(const DynArray<double>& distances);
 
     const StatePanelData& getData() const;
 

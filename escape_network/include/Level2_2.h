@@ -4,7 +4,7 @@
 #include "GraphAlgorithms.h"
 #include "LevelManager.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -18,7 +18,7 @@ struct TollRouteReport {
     bool hasNegativeCycleReachableFromSource = false;
     bool reachable = false;
     double shortestDistance = 0.0;   // valid only if reachable and no neg. cycle
-    std::vector<int> path;           // source ... target, empty otherwise
+    DynArray<int> path;           // source ... target, empty otherwise
 };
 
 class Level2_2 {
@@ -41,7 +41,7 @@ public:
     static bool verifyPlayerPath(const Graph& graph,
                                  int sourceVertexId,
                                  int targetVertexId,
-                                 const std::vector<int>& path);
+                                 const DynArray<int>& path);
 
     // Gameplay heat penalty for Bellman-Ford missions. Completely ISOLATED from
     // the algorithm: takes its own non-negative counters (negative inputs are

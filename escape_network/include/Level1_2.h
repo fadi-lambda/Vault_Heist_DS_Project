@@ -4,7 +4,7 @@
 #include "GraphAlgorithms.h"
 #include "LevelManager.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -13,10 +13,10 @@ namespace EscapeNetwork {
 // mission's checks. Pure logic, no rendering.
 struct ScoutReport {
     int startVertexId = -1;
-    std::vector<int> bfsOrder;
-    std::vector<int> dfsOrder;
-    std::vector<int> unreachableVertexIds;          // not reachable from start
-    std::vector<std::vector<int>> components;
+    DynArray<int> bfsOrder;
+    DynArray<int> dfsOrder;
+    DynArray<int> unreachableVertexIds;          // not reachable from start
+    DynArray<DynArray<int>> components;
     int componentCount = 0;
     bool connected = false;
     bool hasCycle = false;
@@ -30,15 +30,15 @@ public:
     // Loads the predefined level_1_2.json graph.
     static bool loadPredefinedGraph(Graph& outGraph, LevelMetadata& outMeta, std::string& err);
 
-    static std::vector<int> runBfs(const Graph& graph, int startVertexId, std::vector<TraversalStep>& outSteps);
-    static std::vector<int> runDfs(const Graph& graph, int startVertexId, std::vector<TraversalStep>& outSteps);
+    static DynArray<int> runBfs(const Graph& graph, int startVertexId, DynArray<TraversalStep>& outSteps);
+    static DynArray<int> runDfs(const Graph& graph, int startVertexId, DynArray<TraversalStep>& outSteps);
 
-    static std::vector<int> getUnreachableFrom(const Graph& graph, int startVertexId);
+    static DynArray<int> getUnreachableFrom(const Graph& graph, int startVertexId);
     static ScoutReport scout(const Graph& graph, int startVertexId);
 
     // Mission checks (compare a player's answer to the ground truth).
-    static bool verifyBfsOrder(const Graph& graph, int startVertexId, const std::vector<int>& answer);
-    static bool verifyDfsOrder(const Graph& graph, int startVertexId, const std::vector<int>& answer);
+    static bool verifyBfsOrder(const Graph& graph, int startVertexId, const DynArray<int>& answer);
+    static bool verifyDfsOrder(const Graph& graph, int startVertexId, const DynArray<int>& answer);
     static bool verifyComponentCount(const Graph& graph, int answer);
     static bool verifyCycleAnswer(const Graph& graph, bool answer);
 };

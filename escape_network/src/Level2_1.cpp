@@ -29,7 +29,7 @@ EscapeRouteReport Level2_1::computeFastestEscape(const Graph& graph, int sourceV
     return report;
 }
 
-bool Level2_1::pathCost(const Graph& graph, const std::vector<int>& path, double& outCost) {
+bool Level2_1::pathCost(const Graph& graph, const DynArray<int>& path, double& outCost) {
     outCost = 0.0;
     if (path.empty()) {
         return false;
@@ -63,7 +63,7 @@ bool Level2_1::pathCost(const Graph& graph, const std::vector<int>& path, double
 bool Level2_1::verifyPlayerPath(const Graph& graph,
                                 int sourceVertexId,
                                 int targetVertexId,
-                                const std::vector<int>& path) {
+                                const DynArray<int>& path) {
     if (path.empty() || path.front() != sourceVertexId || path.back() != targetVertexId) {
         return false;
     }

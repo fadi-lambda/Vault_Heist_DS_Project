@@ -4,7 +4,7 @@
 #include "GraphAlgorithms.h"
 #include "LevelManager.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -13,7 +13,7 @@ namespace EscapeNetwork {
 // and verifies max-flow / min-cut equality. Pure logic; no SFML dependency.
 struct EscapeCapacityReport {
     double maxFlowValue = 0.0;
-    std::vector<Edge> minCutEdges;
+    DynArray<Edge> minCutEdges;
 };
 
 class Level5_2 {
@@ -33,7 +33,7 @@ public:
                                      int sourceVertexId,
                                      int sinkVertexId,
                                      double playerMaxFlow,
-                                     const std::vector<int>& playerCutEdgeIds = {});
+                                     const DynArray<int>& playerCutEdgeIds = {});
 };
 
 } // namespace EscapeNetwork

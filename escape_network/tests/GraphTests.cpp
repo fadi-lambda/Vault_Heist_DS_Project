@@ -20,7 +20,7 @@
 #include <fstream>
 
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 using namespace EscapeNetwork;
 
@@ -44,7 +44,7 @@ TEST(EscapeNetworkGraphTest, SingleVertexGraph) {
 
     auto comps = g.getConnectedComponents();
     ASSERT_EQ(comps.size(), 1u);
-    EXPECT_EQ(comps[0], std::vector<int>({0}));
+    EXPECT_EQ(comps[0], DynArray<int>({0}));
 }
 
 TEST(EscapeNetworkGraphTest, ConnectedUndirectedGraph) {
@@ -76,9 +76,9 @@ TEST(EscapeNetworkGraphTest, DisconnectedUndirectedGraph) {
     EXPECT_FALSE(g.isConnected());
     auto comps = g.getConnectedComponents();
     ASSERT_EQ(comps.size(), 3u);
-    EXPECT_EQ(comps[0], std::vector<int>({0, 1}));
-    EXPECT_EQ(comps[1], std::vector<int>({2, 3}));
-    EXPECT_EQ(comps[2], std::vector<int>({4}));
+    EXPECT_EQ(comps[0], DynArray<int>({0, 1}));
+    EXPECT_EQ(comps[1], DynArray<int>({2, 3}));
+    EXPECT_EQ(comps[2], DynArray<int>({4}));
 }
 
 // =============================================================================
@@ -164,19 +164,19 @@ TEST(EscapeNetworkLevel1_1Test, InspectsGraphRepresentation) {
     DegreeInfo deg1 = Level1_1::getDegreeInfo(g, 1);
     EXPECT_EQ(deg1.vertexId, 1);
     EXPECT_EQ(deg1.degree, 2);
-    EXPECT_EQ(deg1.neighborIds, std::vector<int>({0, 2}));
+    EXPECT_EQ(deg1.neighborIds, DynArray<int>({0, 2}));
 
     DegreeInfo invalid = Level1_1::getDegreeInfo(g, 99);
     EXPECT_EQ(invalid.vertexId, 99);
     EXPECT_EQ(invalid.degree, 0);
     EXPECT_TRUE(invalid.neighborIds.empty());
 
-    std::vector<AdjListRow> dump = Level1_1::getAdjacencyListDump(g);
+    DynArray<AdjListRow> dump = Level1_1::getAdjacencyListDump(g);
     ASSERT_EQ(dump.size(), 3u);
     EXPECT_EQ(dump[0].label, "Vault");
-    EXPECT_EQ(dump[0].neighborIds, std::vector<int>({1}));
-    EXPECT_EQ(dump[1].neighborIds, std::vector<int>({0, 2}));
-    EXPECT_EQ(dump[2].neighborIds, std::vector<int>({1}));
+    EXPECT_EQ(dump[0].neighborIds, DynArray<int>({1}));
+    EXPECT_EQ(dump[1].neighborIds, DynArray<int>({0, 2}));
+    EXPECT_EQ(dump[2].neighborIds, DynArray<int>({1}));
 
     GraphSummary summary = Level1_1::getSummary(g);
     EXPECT_EQ(summary.vertexCount, 3);
@@ -298,7 +298,7 @@ TEST(EscapeNetworkBipartiteTest, OddCycleDetectsConflict) {
     CrewAssignmentReport rep = Level4_2::checkCrewAssignment(g);
     EXPECT_FALSE(rep.isBipartite);
 
-    std::vector<int> badColors = { 0, 1, 0 };
+    DynArray<int> badColors = { 0, 1, 0 };
     EXPECT_FALSE(Level4_2::verifyCrewSplit(g, badColors));
     Validator validator;
     EXPECT_FALSE(validator.validateBipartite(g, &badColors[0], 3).valid);
@@ -360,7 +360,7 @@ TEST(EscapeNetworkMaxFlowTest, Level5_2MultipleAugmentingPathsAndMinCutEquality)
     ASSERT_FALSE(rep.minCutEdges.empty());
 
     double minCutSum = 0.0;
-    std::vector<int> cutIds;
+    DynArray<int> cutIds;
     for (const Edge& e : rep.minCutEdges) {
         minCutSum += e.capacity;
         cutIds.push_back(e.id);
@@ -407,7 +407,7 @@ TEST(EscapeNetworkValidatorTest, ValidatesAllFiveAdnanMissions) {
         ASSERT_TRUE(Level3_2::loadPredefinedGraph(g, meta, err)) << err;
         PowerGridReport rep = Level3_2::computePowerGrid(g, 0);
         validator.configure(Level3_2::LEVEL_ID, 0);
-        std::vector<int> eIds;
+        DynArray<int> eIds;
         for (const Edge& e : rep.mstEdges) {
             EXPECT_TRUE(validator.validateStep(g, e.id).valid);
             eIds.push_back(e.id);
@@ -443,7 +443,7 @@ TEST(EscapeNetworkValidatorTest, ValidatesAllFiveAdnanMissions) {
         ASSERT_TRUE(Level5_1::loadPredefinedGraph(g, meta, err)) << err;
         WeakPointReport rep = Level5_1::analyzeWeakPoints(g);
         validator.configure(Level5_1::LEVEL_ID);
-        std::vector<int> bIds, apIds;
+        DynArray<int> bIds, apIds;
         for (const Edge& e : rep.bridges) {
             bIds.push_back(e.id);
             EXPECT_TRUE(validator.validateStep(g, e.id).valid);
@@ -454,7 +454,7 @@ TEST(EscapeNetworkValidatorTest, ValidatesAllFiveAdnanMissions) {
         }
         EXPECT_TRUE(validator.validateWeakPoints(g, bIds, apIds).valid);
 
-        std::vector<int> packed;
+        DynArray<int> packed;
         packed.push_back(static_cast<int>(bIds.size()));
         packed.insert(packed.end(), bIds.begin(), bIds.end());
         packed.insert(packed.end(), apIds.begin(), apIds.end());
@@ -467,11 +467,11 @@ TEST(EscapeNetworkValidatorTest, ValidatesAllFiveAdnanMissions) {
         ASSERT_TRUE(Level5_2::loadPredefinedGraph(g, meta, err)) << err;
         EscapeCapacityReport rep = Level5_2::computeEscapeCapacity(g, 0, 5);
         validator.configure(Level5_2::LEVEL_ID, 0, 5);
-        std::vector<int> cutIds;
+        DynArray<int> cutIds;
         for (const Edge& e : rep.minCutEdges) cutIds.push_back(e.id);
         EXPECT_TRUE(validator.validateMaxFlow(g, rep.maxFlowValue, cutIds).valid);
 
-        std::vector<int> sub;
+        DynArray<int> sub;
         sub.push_back(static_cast<int>(rep.maxFlowValue));
         sub.insert(sub.end(), cutIds.begin(), cutIds.end());
         EXPECT_TRUE(validator.validateSubmission(g, sub).valid);

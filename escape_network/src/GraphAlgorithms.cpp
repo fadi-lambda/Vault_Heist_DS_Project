@@ -1,10 +1,7 @@
 #include "GraphAlgorithms.h"
 #include "UnionFind.h"
 
-#include <deque>
-#include <functional>
 #include <limits>
-#include <queue>
 #include <utility>
 
 namespace EscapeNetwork {
@@ -12,7 +9,7 @@ namespace EscapeNetwork {
 namespace {
 
 template <typename Compare>
-void mergeSortEdgesRange(std::vector<Edge>& arr, std::vector<Edge>& buf,
+void mergeSortEdgesRange(DynArray<Edge>& arr, DynArray<Edge>& buf,
                          size_t left, size_t right, Compare comp) {
     if (right - left <= 1) {
         return;
@@ -42,11 +39,11 @@ void mergeSortEdgesRange(std::vector<Edge>& arr, std::vector<Edge>& buf,
 }
 
 template <typename Compare>
-void mergeSortEdges(std::vector<Edge>& arr, Compare comp) {
+void mergeSortEdges(DynArray<Edge>& arr, Compare comp) {
     if (arr.size() <= 1) {
         return;
     }
-    std::vector<Edge> buf(arr.size());
+    DynArray<Edge> buf(arr.size());
     mergeSortEdgesRange(arr, buf, 0, arr.size(), comp);
 }
 
@@ -58,7 +55,7 @@ std::string vertexName(const Graph& graph, int vertexId) {
     return v->label + " (" + std::to_string(vertexId) + ")";
 }
 
-std::string joinIds(const std::vector<int>& ids) {
+std::string joinIds(const DynArray<int>& ids) {
     std::string out;
     for (size_t i = 0; i < ids.size(); ++i) {
         if (i > 0) {
@@ -69,8 +66,8 @@ std::string joinIds(const std::vector<int>& ids) {
     return out;
 }
 
-std::vector<int> bfsImpl(const Graph& graph, int startVertexId, std::vector<TraversalStep>* steps) {
-    std::vector<int> order;
+DynArray<int> bfsImpl(const Graph& graph, int startVertexId, DynArray<TraversalStep>* steps) {
+    DynArray<int> order;
     if (steps) {
         steps->clear();
     }
@@ -78,10 +75,10 @@ std::vector<int> bfsImpl(const Graph& graph, int startVertexId, std::vector<Trav
         return order;
     }
 
-    std::vector<bool> discovered(graph.getVertexCount(), false);
-    std::deque<int> queue;
+    DynArray<bool> discovered(graph.getVertexCount(), false);
+    Queue<int> queue;
     discovered[startVertexId] = true;
-    queue.push_back(startVertexId);
+    queue.push(startVertexId);
 
     if (steps) {
         TraversalStep init;
@@ -92,14 +89,14 @@ std::vector<int> bfsImpl(const Graph& graph, int startVertexId, std::vector<Trav
 
     while (!queue.empty()) {
         const int u = queue.front();
-        queue.pop_front();
+        queue.pop();
         order.push_back(u);
 
-        std::vector<int> enqueued;
+        DynArray<int> enqueued;
         for (const AdjEntry& entry : graph.getNeighbors(u)) {
             if (!discovered[entry.to]) {
                 discovered[entry.to] = true;
-                queue.push_back(entry.to);
+                queue.push(entry.to);
                 enqueued.push_back(entry.to);
             }
         }
@@ -107,7 +104,10 @@ std::vector<int> bfsImpl(const Graph& graph, int startVertexId, std::vector<Trav
         if (steps) {
             TraversalStep step;
             step.currentVertexId = u;
-            step.frontierVertexIds.assign(queue.begin(), queue.end());
+            step.frontierVertexIds.reserve(queue.size());
+            for (size_t qi = 0; qi < queue.size(); ++qi) {
+                step.frontierVertexIds.push_back(queue.at(qi));
+            }
             step.visitedVertexIds = order;
             step.label = "Dequeue " + vertexName(graph, u);
             step.label += enqueued.empty() ? "; no new neighbors" : "; enqueue " + joinIds(enqueued);
@@ -117,8 +117,8 @@ std::vector<int> bfsImpl(const Graph& graph, int startVertexId, std::vector<Trav
     return order;
 }
 
-std::vector<int> dfsImpl(const Graph& graph, int startVertexId, std::vector<TraversalStep>* steps) {
-    std::vector<int> order;
+DynArray<int> dfsImpl(const Graph& graph, int startVertexId, DynArray<TraversalStep>* steps) {
+    DynArray<int> order;
     if (steps) {
         steps->clear();
     }
@@ -127,14 +127,14 @@ std::vector<int> dfsImpl(const Graph& graph, int startVertexId, std::vector<Trav
     }
 
     const int n = graph.getVertexCount();
-    std::vector<bool> visited(n, false);
-    std::vector<int> stack; // back() is top
+    DynArray<bool> visited(n, false);
+    DynArray<int> stack; // back() is top
     stack.push_back(startVertexId);
 
     // Frontier snapshot: unvisited stack entries, top first, without duplicates.
     auto snapshotFrontier = [&]() {
-        std::vector<int> frontier;
-        std::vector<bool> seen(n, false);
+        DynArray<int> frontier;
+        DynArray<bool> seen(n, false);
         for (int i = static_cast<int>(stack.size()) - 1; i >= 0; --i) {
             const int v = stack[i];
             if (!visited[v] && !seen[v]) {
@@ -163,8 +163,8 @@ std::vector<int> dfsImpl(const Graph& graph, int startVertexId, std::vector<Trav
 
         // Push neighbors in reverse so the first adjacency entry is explored
         // first (same order as the recursive formulation).
-        const std::vector<AdjEntry>& nbrs = graph.getNeighbors(u);
-        std::vector<int> pushed;
+        const DynArray<AdjEntry>& nbrs = graph.getNeighbors(u);
+        DynArray<int> pushed;
         for (int i = static_cast<int>(nbrs.size()) - 1; i >= 0; --i) {
             if (!visited[nbrs[i].to]) {
                 stack.push_back(nbrs[i].to);
@@ -187,19 +187,19 @@ std::vector<int> dfsImpl(const Graph& graph, int startVertexId, std::vector<Trav
 
 } // namespace
 
-std::vector<int> bfsOrder(const Graph& graph, int startVertexId) {
+DynArray<int> bfsOrder(const Graph& graph, int startVertexId) {
     return bfsImpl(graph, startVertexId, nullptr);
 }
 
-std::vector<int> dfsOrder(const Graph& graph, int startVertexId) {
+DynArray<int> dfsOrder(const Graph& graph, int startVertexId) {
     return dfsImpl(graph, startVertexId, nullptr);
 }
 
-std::vector<int> bfsOrder(const Graph& graph, int startVertexId, std::vector<TraversalStep>& outSteps) {
+DynArray<int> bfsOrder(const Graph& graph, int startVertexId, DynArray<TraversalStep>& outSteps) {
     return bfsImpl(graph, startVertexId, &outSteps);
 }
 
-std::vector<int> dfsOrder(const Graph& graph, int startVertexId, std::vector<TraversalStep>& outSteps) {
+DynArray<int> dfsOrder(const Graph& graph, int startVertexId, DynArray<TraversalStep>& outSteps) {
     return dfsImpl(graph, startVertexId, &outSteps);
 }
 
@@ -223,8 +223,8 @@ DijkstraResult dijkstra(const Graph& graph, int sourceVertexId) {
     }
 
     using HeapItem = std::pair<double, int>; // (distance, vertex)
-    std::priority_queue<HeapItem, std::vector<HeapItem>, std::greater<HeapItem>> heap;
-    std::vector<bool> settled(n, false);
+    MinHeap<HeapItem> heap;
+    DynArray<bool> settled(n, false);
 
     result.dist[sourceVertexId] = 0.0;
     heap.push(HeapItem(0.0, sourceVertexId));
@@ -254,8 +254,8 @@ DijkstraResult dijkstra(const Graph& graph, int sourceVertexId) {
     return result;
 }
 
-std::vector<int> extractPath(const DijkstraResult& result, int targetVertexId) {
-    std::vector<int> path;
+DynArray<int> extractPath(const DijkstraResult& result, int targetVertexId) {
+    DynArray<int> path;
     if (result.rejectedNegativeWeight || targetVertexId < 0 ||
         targetVertexId >= static_cast<int>(result.dist.size()) ||
         result.dist[targetVertexId] == std::numeric_limits<double>::infinity()) {
@@ -317,8 +317,8 @@ BellmanFordResult bellmanFord(const Graph& graph, int sourceVertexId) {
     return result;
 }
 
-std::vector<int> extractPath(const BellmanFordResult& result, int targetVertexId) {
-    std::vector<int> path;
+DynArray<int> extractPath(const BellmanFordResult& result, int targetVertexId) {
+    DynArray<int> path;
     if (result.hasNegativeCycleReachableFromSource || targetVertexId < 0 ||
         targetVertexId >= static_cast<int>(result.dist.size()) ||
         result.dist[targetVertexId] == std::numeric_limits<double>::infinity()) {
@@ -328,7 +328,7 @@ std::vector<int> extractPath(const BellmanFordResult& result, int targetVertexId
     for (int v = targetVertexId; v != -1; v = result.prev[v]) {
         path.insert(path.begin(), v);
         if (static_cast<int>(path.size()) > n) {
-            return std::vector<int>(); // defensive: malformed prev chain
+            return DynArray<int>(); // defensive: malformed prev chain
         }
     }
     return path;
@@ -342,7 +342,7 @@ PrimResult prim(const Graph& graph, int startVertexId) {
     }
 
     // Undirected view of every edge (MST ignores direction).
-    std::vector<std::vector<AdjEntry>> undirectedAdj(n);
+    DynArray<DynArray<AdjEntry>> undirectedAdj(n);
     for (const Edge& e : graph.getEdges()) {
         if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to) || e.from == e.to) {
             continue; // self-loops never belong to an MST
@@ -364,11 +364,11 @@ PrimResult prim(const Graph& graph, int startVertexId) {
         }
     };
 
-    std::vector<bool> inTree(n, false);
+    DynArray<bool> inTree(n, false);
     int componentCount = 0;
 
     auto growFrom = [&](int root) {
-        std::priority_queue<HeapItem, std::vector<HeapItem>, std::greater<HeapItem>> heap;
+        MinHeap<HeapItem> heap;
         inTree[root] = true;
         for (const AdjEntry& a : undirectedAdj[root]) {
             heap.push(HeapItem{graph.getEdge(a.edgeId)->weight, a.edgeId, a.to});
@@ -411,7 +411,7 @@ KruskalResult kruskal(const Graph& graph) {
         return result;
     }
 
-    std::vector<Edge> sortedEdges;
+    DynArray<Edge> sortedEdges;
     sortedEdges.reserve(graph.getEdges().size());
     for (const Edge& e : graph.getEdges()) {
         if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to) || e.from == e.to) {
@@ -449,8 +449,8 @@ TopoSortResult kahnTopoSort(const Graph& graph) {
         return result;
     }
 
-    std::vector<std::vector<int>> directedAdj(n);
-    std::vector<int> inDegree(n, 0);
+    DynArray<DynArray<int>> directedAdj(n);
+    DynArray<int> inDegree(n, 0);
 
     for (const Edge& e : graph.getEdges()) {
         if (!e.directed) {
@@ -465,7 +465,7 @@ TopoSortResult kahnTopoSort(const Graph& graph) {
         ++inDegree[e.to];
     }
 
-    std::queue<int> zeroInDegree;
+    Queue<int> zeroInDegree;
     for (int v = 0; v < n; ++v) {
         if (inDegree[v] == 0) {
             zeroInDegree.push(v);
@@ -502,7 +502,7 @@ BipartiteResult checkBipartite(const Graph& graph) {
     }
 
     // Build undirected adjacency so 2-coloring checks both directions symmetrically.
-    std::vector<std::vector<int>> undirectedAdj(n);
+    DynArray<DynArray<int>> undirectedAdj(n);
     for (const Edge& e : graph.getEdges()) {
         if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to)) {
             continue;
@@ -513,7 +513,7 @@ BipartiteResult checkBipartite(const Graph& graph) {
         }
     }
 
-    std::queue<int> q;
+    Queue<int> q;
     for (int start = 0; start < n; ++start) {
         if (result.color[start] != -1) {
             continue;
@@ -545,12 +545,12 @@ void bridgeArticulationDfs(int u,
                            int parentEdgeId,
                            bool isRoot,
                            const Graph& graph,
-                           const std::vector<std::vector<AdjEntry>>& undirectedAdj,
+                           const DynArray<DynArray<AdjEntry>>& undirectedAdj,
                            int& timer,
-                           std::vector<int>& disc,
-                           std::vector<int>& low,
-                           std::vector<bool>& isArticulation,
-                           std::vector<Edge>& bridges) {
+                           DynArray<int>& disc,
+                           DynArray<int>& low,
+                           DynArray<bool>& isArticulation,
+                           DynArray<Edge>& bridges) {
     disc[u] = low[u] = timer++;
     int dfsChildren = 0;
 
@@ -602,7 +602,7 @@ BridgeArticulationResult findBridgesAndArticulationPoints(const Graph& graph) {
         return result;
     }
 
-    std::vector<std::vector<AdjEntry>> undirectedAdj(n);
+    DynArray<DynArray<AdjEntry>> undirectedAdj(n);
     for (const Edge& e : graph.getEdges()) {
         if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to) || e.from == e.to) {
             continue;
@@ -611,9 +611,9 @@ BridgeArticulationResult findBridgesAndArticulationPoints(const Graph& graph) {
         undirectedAdj[e.to].push_back(AdjEntry{e.from, e.id});
     }
 
-    std::vector<int> disc(n, -1);
-    std::vector<int> low(n, -1);
-    std::vector<bool> isArticulation(n, false);
+    DynArray<int> disc(n, -1);
+    DynArray<int> low(n, -1);
+    DynArray<bool> isArticulation(n, false);
     int timer = 0;
 
     for (int v = 0; v < n; ++v) {
@@ -643,7 +643,7 @@ MaxFlowResult edmondsKarp(const Graph& graph, int sourceVertexId, int sinkVertex
         return result;
     }
 
-    std::vector<std::vector<ResidualEdge>> resAdj(n);
+    DynArray<DynArray<ResidualEdge>> resAdj(n);
     for (const Edge& e : graph.getEdges()) {
         if (!graph.hasVertex(e.from) || !graph.hasVertex(e.to) || e.from == e.to || e.capacity <= 0.0) {
             continue;
@@ -655,8 +655,8 @@ MaxFlowResult edmondsKarp(const Graph& graph, int sourceVertexId, int sinkVertex
     }
 
     const double kEps = 1e-9;
-    std::vector<int> parentV(n, -1);
-    std::vector<int> parentEdgeIdx(n, -1);
+    DynArray<int> parentV(n, -1);
+    DynArray<int> parentEdgeIdx(n, -1);
 
     while (true) {
         for (int i = 0; i < n; ++i) {
@@ -664,7 +664,7 @@ MaxFlowResult edmondsKarp(const Graph& graph, int sourceVertexId, int sinkVertex
             parentEdgeIdx[i] = -1;
         }
 
-        std::queue<int> q;
+        Queue<int> q;
         parentV[sourceVertexId] = sourceVertexId;
         q.push(sourceVertexId);
 
@@ -707,8 +707,8 @@ MaxFlowResult edmondsKarp(const Graph& graph, int sourceVertexId, int sinkVertex
     }
 
     // Min-cut: BFS from source on final residual graph (cap > kEps)
-    std::vector<bool> reachable(n, false);
-    std::queue<int> cutQ;
+    DynArray<bool> reachable(n, false);
+    Queue<int> cutQ;
     reachable[sourceVertexId] = true;
     cutQ.push(sourceVertexId);
     while (!cutQ.empty()) {

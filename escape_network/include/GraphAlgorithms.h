@@ -2,7 +2,7 @@
 
 #include "Graph.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -12,25 +12,25 @@ namespace EscapeNetwork {
 // -----------------------------------------------------------------------------
 struct TraversalStep {
     int currentVertexId = -1;              // vertex being processed (-1 = initial step)
-    std::vector<int> frontierVertexIds;    // BFS: queue (front first) | DFS: stack (top first)
-    std::vector<int> visitedVertexIds;     // vertices already processed, in visitation order
+    DynArray<int> frontierVertexIds;    // BFS: queue (front first) | DFS: stack (top first)
+    DynArray<int> visitedVertexIds;     // vertices already processed, in visitation order
     std::string label;                     // human-readable description of the step
 };
 
 // Visitation order only.
-std::vector<int> bfsOrder(const Graph& graph, int startVertexId);
-std::vector<int> dfsOrder(const Graph& graph, int startVertexId);
+DynArray<int> bfsOrder(const Graph& graph, int startVertexId);
+DynArray<int> dfsOrder(const Graph& graph, int startVertexId);
 
 // Visitation order + per-step snapshots (outSteps is cleared first).
-std::vector<int> bfsOrder(const Graph& graph, int startVertexId, std::vector<TraversalStep>& outSteps);
-std::vector<int> dfsOrder(const Graph& graph, int startVertexId, std::vector<TraversalStep>& outSteps);
+DynArray<int> bfsOrder(const Graph& graph, int startVertexId, DynArray<TraversalStep>& outSteps);
+DynArray<int> dfsOrder(const Graph& graph, int startVertexId, DynArray<TraversalStep>& outSteps);
 
 // -----------------------------------------------------------------------------
 // Dijkstra (binary heap, O((V + E) log V)).
 // -----------------------------------------------------------------------------
 struct DijkstraResult {
-    std::vector<double> dist;        // +infinity for unreachable vertices
-    std::vector<int> prev;           // -1 for source / unreachable vertices
+    DynArray<double> dist;        // +infinity for unreachable vertices
+    DynArray<int> prev;           // -1 for source / unreachable vertices
     bool rejectedNegativeWeight = false;
 };
 
@@ -40,15 +40,15 @@ DijkstraResult dijkstra(const Graph& graph, int sourceVertexId);
 
 // Rebuilds source -> target path from a DijkstraResult. Empty if unreachable,
 // rejected, or target out of range.
-std::vector<int> extractPath(const DijkstraResult& result, int targetVertexId);
+DynArray<int> extractPath(const DijkstraResult& result, int targetVertexId);
 
 // -----------------------------------------------------------------------------
 // Bellman-Ford (O(V * E)). Negative edge weights are fully supported -- there is
 // deliberately NO negative-weight rejection here (unlike Dijkstra).
 // -----------------------------------------------------------------------------
 struct BellmanFordResult {
-    std::vector<double> dist;        // +infinity for unreachable vertices
-    std::vector<int> prev;           // -1 for source / unreachable vertices
+    DynArray<double> dist;        // +infinity for unreachable vertices
+    DynArray<int> prev;           // -1 for source / unreachable vertices
     bool hasNegativeCycleReachableFromSource = false;
 };
 
@@ -62,7 +62,7 @@ BellmanFordResult bellmanFord(const Graph& graph, int sourceVertexId);
 // Rebuilds source -> target path from a BellmanFordResult. Empty if the
 // target is unreachable / out of range, or if a reachable negative cycle was
 // detected (shortest paths are undefined in that case).
-std::vector<int> extractPath(const BellmanFordResult& result, int targetVertexId);
+DynArray<int> extractPath(const BellmanFordResult& result, int targetVertexId);
 
 // -----------------------------------------------------------------------------
 // Prim's MST (binary heap, O(E log V)). Every edge is treated as undirected.
@@ -74,7 +74,7 @@ std::vector<int> extractPath(const BellmanFordResult& result, int targetVertexId
 //   holds exactly V - 1 edges. An empty graph yields no edges, flag false.
 // -----------------------------------------------------------------------------
 struct PrimResult {
-    std::vector<Edge> mstEdges;      // in the order Prim added them
+    DynArray<Edge> mstEdges;      // in the order Prim added them
     bool graphDisconnected = false;
 };
 
@@ -92,7 +92,7 @@ PrimResult prim(const Graph& graph, int startVertexId = 0);
 //   and V - 1 edges. Empty graph -> no edges, flag false.
 // -----------------------------------------------------------------------------
 struct KruskalResult {
-    std::vector<Edge> mstEdges;      // in the order Kruskal accepted them
+    DynArray<Edge> mstEdges;      // in the order Kruskal accepted them
     bool graphDisconnected = false;
 };
 
@@ -110,7 +110,7 @@ KruskalResult kruskal(const Graph& graph);
 //     (returned empty) so callers never consume a partial ordering as valid.
 // -----------------------------------------------------------------------------
 struct TopoSortResult {
-    std::vector<int> order;
+    DynArray<int> order;
     bool hasCycle = false;
 };
 
@@ -127,7 +127,7 @@ TopoSortResult kahnTopoSort(const Graph& graph);
 // -----------------------------------------------------------------------------
 struct BipartiteResult {
     bool isBipartite = true;
-    std::vector<int> color;
+    DynArray<int> color;
 };
 
 BipartiteResult checkBipartite(const Graph& graph);
@@ -142,8 +142,8 @@ BipartiteResult checkBipartite(const Graph& graph);
 //     DFS tree children.
 // -----------------------------------------------------------------------------
 struct BridgeArticulationResult {
-    std::vector<Edge> bridges;
-    std::vector<int> articulationPoints;
+    DynArray<Edge> bridges;
+    DynArray<int> articulationPoints;
 };
 
 BridgeArticulationResult findBridgesAndArticulationPoints(const Graph& graph);
@@ -156,7 +156,7 @@ BridgeArticulationResult findBridgesAndArticulationPoints(const Graph& graph);
 // -----------------------------------------------------------------------------
 struct MaxFlowResult {
     double maxFlowValue = 0.0;
-    std::vector<Edge> minCutEdges;
+    DynArray<Edge> minCutEdges;
 };
 
 MaxFlowResult edmondsKarp(const Graph& graph, int sourceVertexId, int sinkVertexId);

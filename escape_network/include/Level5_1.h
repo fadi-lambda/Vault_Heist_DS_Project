@@ -4,7 +4,7 @@
 #include "GraphAlgorithms.h"
 #include "LevelManager.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -13,8 +13,8 @@ namespace EscapeNetwork {
 // (level_5_1.json) to identify all critical bridges and articulation points.
 // Pure logic; no SFML dependency.
 struct WeakPointReport {
-    std::vector<Edge> bridges;
-    std::vector<int> articulationPoints;
+    DynArray<Edge> bridges;
+    DynArray<int> articulationPoints;
 };
 
 class Level5_1 {
@@ -30,8 +30,8 @@ public:
     // no duplicates) and `articulationVertexIds` matches the exact set of
     // articulation points (order-independent, no duplicates).
     static bool verifyWeakPoints(const Graph& graph,
-                                 const std::vector<int>& bridgeEdgeIds,
-                                 const std::vector<int>& articulationVertexIds);
+                                 const DynArray<int>& bridgeEdgeIds,
+                                 const DynArray<int>& articulationVertexIds);
 };
 
 } // namespace EscapeNetwork

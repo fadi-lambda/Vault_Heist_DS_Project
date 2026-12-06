@@ -1,7 +1,5 @@
 #include "Level5_2.h"
 #include <cmath>
-#include <queue>
-#include <vector>
 
 namespace EscapeNetwork {
 
@@ -24,7 +22,7 @@ bool Level5_2::verifyEscapeCapacity(const Graph& graph,
                                     int sourceVertexId,
                                     int sinkVertexId,
                                     double playerMaxFlow,
-                                    const std::vector<int>& playerCutEdgeIds) {
+                                    const DynArray<int>& playerCutEdgeIds) {
     const MaxFlowResult res = edmondsKarp(graph, sourceVertexId, sinkVertexId);
     if (std::abs(playerMaxFlow - res.maxFlowValue) > 1e-6) {
         return false;
@@ -36,7 +34,7 @@ bool Level5_2::verifyEscapeCapacity(const Graph& graph,
 
     const int n = graph.getVertexCount();
     const int eCount = graph.getEdgeCount();
-    std::vector<bool> cutMask(eCount, false);
+    DynArray<bool> cutMask(eCount, false);
     double cutSum = 0.0;
     for (int eid : playerCutEdgeIds) {
         if (eid < 0 || eid >= eCount || cutMask[eid]) {
@@ -56,8 +54,8 @@ bool Level5_2::verifyEscapeCapacity(const Graph& graph,
     if (sourceVertexId < 0 || sourceVertexId >= n || sinkVertexId < 0 || sinkVertexId >= n) {
         return false;
     }
-    std::vector<bool> visited(n, false);
-    std::queue<int> q;
+    DynArray<bool> visited(n, false);
+    Queue<int> q;
     visited[sourceVertexId] = true;
     q.push(sourceVertexId);
     while (!q.empty()) {

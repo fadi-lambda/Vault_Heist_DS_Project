@@ -2,7 +2,7 @@
 
 #include "Graph.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -14,7 +14,7 @@ struct LevelMetadata {
     std::string objective;
     std::string controls;
     std::string startStatus;
-    std::vector<std::string> hints;
+    DynArray<std::string> hints;
 };
 
 class LevelManager {

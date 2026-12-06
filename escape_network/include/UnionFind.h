@@ -1,6 +1,6 @@
 #pragma once
 
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -25,8 +25,8 @@ public:
 private:
     bool isValid(int x) const;
 
-    std::vector<int> parent;
-    std::vector<int> rank;
+    DynArray<int> parent;
+    DynArray<int> rank;
     int componentCount = 0;
 };
 

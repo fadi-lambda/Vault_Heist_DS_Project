@@ -6,7 +6,7 @@ namespace EscapeNetwork {
 
 namespace {
 
-int findRoot(std::vector<int>& parent, int v) {
+int findRoot(DynArray<int>& parent, int v) {
     while (parent[v] != v) {
         parent[v] = parent[parent[v]];
         v = parent[v];
@@ -32,7 +32,7 @@ PowerGridReport Level3_2::computePowerGrid(const Graph& graph, int startVertexId
     return report;
 }
 
-bool Level3_2::verifyPlayerSelection(const Graph& graph, const std::vector<int>& edgeIds) {
+bool Level3_2::verifyPlayerSelection(const Graph& graph, const DynArray<int>& edgeIds) {
     const int n = graph.getVertexCount();
     if (n == 0 || static_cast<int>(edgeIds.size()) != n - 1) {
         return false;
@@ -42,11 +42,11 @@ bool Level3_2::verifyPlayerSelection(const Graph& graph, const std::vector<int>&
         return false;
     }
 
-    std::vector<int> parent(n);
+    DynArray<int> parent(n);
     for (int i = 0; i < n; ++i) {
         parent[i] = i;
     }
-    std::vector<bool> used(graph.getEdgeCount(), false);
+    DynArray<bool> used(graph.getEdgeCount(), false);
     double total = 0.0;
     for (int id : edgeIds) {
         const Edge* e = graph.getEdge(id);

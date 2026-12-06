@@ -17,7 +17,7 @@ DegreeInfo Level1_1::getDegreeInfo(const Graph& graph, int vertexId) {
         return info;
     }
 
-    const std::vector<AdjEntry>& neighbors = graph.getNeighbors(vertexId);
+    const DynArray<AdjEntry>& neighbors = graph.getNeighbors(vertexId);
     info.degree = static_cast<int>(neighbors.size());
     info.neighborIds.reserve(neighbors.size());
     for (const AdjEntry& entry : neighbors) {
@@ -26,13 +26,13 @@ DegreeInfo Level1_1::getDegreeInfo(const Graph& graph, int vertexId) {
     return info;
 }
 
-std::vector<int> Level1_1::getNeighborList(const Graph& graph, int vertexId) {
+DynArray<int> Level1_1::getNeighborList(const Graph& graph, int vertexId) {
     return getDegreeInfo(graph, vertexId).neighborIds;
 }
 
-std::vector<AdjListRow> Level1_1::getAdjacencyListDump(const Graph& graph) {
-    const std::vector<Vertex>& vertices = graph.getVertices();
-    std::vector<AdjListRow> dump;
+DynArray<AdjListRow> Level1_1::getAdjacencyListDump(const Graph& graph) {
+    const DynArray<Vertex>& vertices = graph.getVertices();
+    DynArray<AdjListRow> dump;
     dump.reserve(vertices.size());
 
     for (const Vertex& v : vertices) {

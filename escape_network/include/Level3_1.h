@@ -4,7 +4,7 @@
 #include "GraphAlgorithms.h"
 #include "LevelManager.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -13,7 +13,7 @@ namespace EscapeNetwork {
 // (level_3_1.json). Pure logic; no SFML dependency. Disconnected-graph
 // behavior matches PrimResult (flag + spanning forest).
 struct TunnelPlanReport {
-    std::vector<Edge> mstEdges;
+    DynArray<Edge> mstEdges;
     double totalWeight = 0.0;
     bool graphDisconnected = false;
 };
@@ -30,7 +30,7 @@ public:
     // True if the player's chosen edge ids form a spanning tree (V-1 distinct,
     // valid edges, acyclic, connecting every vertex) whose total weight equals
     // the Kruskal MST weight. Always false on a disconnected graph.
-    static bool verifyPlayerSelection(const Graph& graph, const std::vector<int>& edgeIds);
+    static bool verifyPlayerSelection(const Graph& graph, const DynArray<int>& edgeIds);
 };
 
 } // namespace EscapeNetwork

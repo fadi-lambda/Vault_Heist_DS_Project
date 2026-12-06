@@ -4,7 +4,7 @@ namespace EscapeNetwork {
 
 namespace {
 
-void sortInts(std::vector<int>& arr) {
+void sortInts(DynArray<int>& arr) {
     for (size_t i = 1; i < arr.size(); ++i) {
         int key = arr[i];
         size_t j = i;
@@ -32,8 +32,8 @@ WeakPointReport Level5_1::analyzeWeakPoints(const Graph& graph) {
 }
 
 bool Level5_1::verifyWeakPoints(const Graph& graph,
-                                const std::vector<int>& bridgeEdgeIds,
-                                const std::vector<int>& articulationVertexIds) {
+                                const DynArray<int>& bridgeEdgeIds,
+                                const DynArray<int>& articulationVertexIds) {
     const WeakPointReport truth = analyzeWeakPoints(graph);
 
     if (bridgeEdgeIds.size() != truth.bridges.size() ||
@@ -41,14 +41,14 @@ bool Level5_1::verifyWeakPoints(const Graph& graph,
         return false;
     }
 
-    std::vector<int> expectedBridges;
+    DynArray<int> expectedBridges;
     expectedBridges.reserve(truth.bridges.size());
     for (const Edge& e : truth.bridges) {
         expectedBridges.push_back(e.id);
     }
     sortInts(expectedBridges);
 
-    std::vector<int> actualBridges = bridgeEdgeIds;
+    DynArray<int> actualBridges = bridgeEdgeIds;
     sortInts(actualBridges);
     for (size_t i = 0; i < actualBridges.size(); ++i) {
         if (!graph.getEdge(actualBridges[i])) {
@@ -62,10 +62,10 @@ bool Level5_1::verifyWeakPoints(const Graph& graph,
         return false;
     }
 
-    std::vector<int> expectedAps = truth.articulationPoints;
+    DynArray<int> expectedAps = truth.articulationPoints;
     sortInts(expectedAps);
 
-    std::vector<int> actualAps = articulationVertexIds;
+    DynArray<int> actualAps = articulationVertexIds;
     sortInts(actualAps);
     for (size_t i = 0; i < actualAps.size(); ++i) {
         if (!graph.hasVertex(actualAps[i])) {

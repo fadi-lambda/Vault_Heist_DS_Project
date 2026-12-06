@@ -15,13 +15,13 @@ HeistScheduleReport Level4_1::computeSchedule(const Graph& graph) {
     return report;
 }
 
-bool Level4_1::isValidTopologicalOrder(const Graph& graph, const std::vector<int>& order) {
+bool Level4_1::isValidTopologicalOrder(const Graph& graph, const DynArray<int>& order) {
     const int n = graph.getVertexCount();
     if (static_cast<int>(order.size()) != n) {
         return false;
     }
 
-    std::vector<int> position(n, -1);
+    DynArray<int> position(n, -1);
     for (int i = 0; i < n; ++i) {
         const int v = order[i];
         if (v < 0 || v >= n || position[v] != -1) {

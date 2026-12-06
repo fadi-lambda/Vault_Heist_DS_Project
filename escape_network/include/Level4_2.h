@@ -4,7 +4,7 @@
 #include "GraphAlgorithms.h"
 #include "LevelManager.h"
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 namespace EscapeNetwork {
 
@@ -13,7 +13,7 @@ namespace EscapeNetwork {
 // graph (level_4_2.json) to validate a 2-group crew split. Pure logic; no SFML.
 struct CrewAssignmentReport {
     bool isBipartite = true;
-    std::vector<int> color; // 0 = Team A, 1 = Team B, -1 = unassigned
+    DynArray<int> color; // 0 = Team A, 1 = Team B, -1 = unassigned
 };
 
 class Level4_2 {
@@ -28,7 +28,7 @@ public:
     // True if `assignment` assigns every vertex [0, V) to group 0 or 1 such
     // that no edge connects two vertices in the same group. Always false if
     // the graph is not bipartite or contains a self-loop.
-    static bool verifyCrewSplit(const Graph& graph, const std::vector<int>& assignment);
+    static bool verifyCrewSplit(const Graph& graph, const DynArray<int>& assignment);
 };
 
 } // namespace EscapeNetwork

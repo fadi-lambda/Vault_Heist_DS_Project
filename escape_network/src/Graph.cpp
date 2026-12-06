@@ -1,5 +1,4 @@
 #include "Graph.h"
-#include <queue>
 
 namespace EscapeNetwork {
 
@@ -26,8 +25,8 @@ int Graph::addEdge(int from, int to, double weight, double capacity, bool direct
     return id;
 }
 
-const std::vector<AdjEntry>& Graph::getNeighbors(int vertexId) const {
-    static const std::vector<AdjEntry> empty;
+const DynArray<AdjEntry>& Graph::getNeighbors(int vertexId) const {
+    static const DynArray<AdjEntry> empty;
     if (!hasVertex(vertexId)) {
         return empty;
     }
@@ -60,19 +59,19 @@ const Edge* Graph::getEdge(int edgeId) const {
     return &edges[edgeId];
 }
 
-const std::vector<Vertex>& Graph::getVertices() const {
+const DynArray<Vertex>& Graph::getVertices() const {
     return vertices;
 }
 
-const std::vector<Edge>& Graph::getEdges() const {
+const DynArray<Edge>& Graph::getEdges() const {
     return edges;
 }
 
 namespace {
 
 bool hasCycleDirectedDfs(int u,
-                         const std::vector<std::vector<AdjEntry>>& adj,
-                         std::vector<int>& color) {
+                         const DynArray<DynArray<AdjEntry>>& adj,
+                         DynArray<int>& color) {
     color[u] = 1; // visiting (on recursion stack)
     for (const AdjEntry& entry : adj[u]) {
         if (color[entry.to] == 1) {
@@ -88,8 +87,8 @@ bool hasCycleDirectedDfs(int u,
 
 bool hasCycleUndirectedDfs(int u,
                            int parentEdgeId,
-                           const std::vector<std::vector<AdjEntry>>& adj,
-                           std::vector<bool>& visited) {
+                           const DynArray<DynArray<AdjEntry>>& adj,
+                           DynArray<bool>& visited) {
     visited[u] = true;
     for (const AdjEntry& entry : adj[u]) {
         if (entry.edgeId == parentEdgeId) {
@@ -112,8 +111,8 @@ bool Graph::isConnected() const {
         return true;
     }
 
-    std::vector<bool> visited(vertices.size(), false);
-    std::queue<int> q;
+    DynArray<bool> visited(vertices.size(), false);
+    Queue<int> q;
     visited[0] = true;
     q.push(0);
     int visitedCount = 1;
@@ -133,16 +132,16 @@ bool Graph::isConnected() const {
     return visitedCount == static_cast<int>(vertices.size());
 }
 
-std::vector<std::vector<int>> Graph::getConnectedComponents() const {
-    std::vector<std::vector<int>> components;
-    std::vector<bool> visited(vertices.size(), false);
+DynArray<DynArray<int>> Graph::getConnectedComponents() const {
+    DynArray<DynArray<int>> components;
+    DynArray<bool> visited(vertices.size(), false);
 
     for (int i = 0; i < static_cast<int>(vertices.size()); ++i) {
         if (visited[i]) {
             continue;
         }
-        std::vector<int> component;
-        std::queue<int> q;
+        DynArray<int> component;
+        Queue<int> q;
         visited[i] = true;
         q.push(i);
 
@@ -170,7 +169,7 @@ bool Graph::hasCycle() const {
 
     const bool isDirected = edges[0].directed;
     if (isDirected) {
-        std::vector<int> color(vertices.size(), 0);
+        DynArray<int> color(vertices.size(), 0);
         for (int i = 0; i < static_cast<int>(vertices.size()); ++i) {
             if (color[i] == 0 && hasCycleDirectedDfs(i, adj, color)) {
                 return true;
@@ -179,7 +178,7 @@ bool Graph::hasCycle() const {
         return false;
     }
 
-    std::vector<bool> visited(vertices.size(), false);
+    DynArray<bool> visited(vertices.size(), false);
     for (int i = 0; i < static_cast<int>(vertices.size()); ++i) {
         if (!visited[i] && hasCycleUndirectedDfs(i, -1, adj, visited)) {
             return true;

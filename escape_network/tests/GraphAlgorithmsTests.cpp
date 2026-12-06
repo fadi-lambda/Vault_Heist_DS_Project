@@ -19,7 +19,7 @@
 
 #include <limits>
 #include <string>
-#include <vector>
+#include "Containers.h"
 
 using namespace EscapeNetwork;
 
@@ -62,32 +62,32 @@ const double INF = std::numeric_limits<double>::infinity();
 
 TEST(EscapeNetworkTraversalTest, BfsDfsOnConnectedGraph) {
     Graph g = makeConnectedTree();
-    EXPECT_EQ(bfsOrder(g, 0), std::vector<int>({0, 1, 2, 3, 4, 5}));
-    EXPECT_EQ(dfsOrder(g, 0), std::vector<int>({0, 1, 3, 4, 2, 5}));
+    EXPECT_EQ(bfsOrder(g, 0), DynArray<int>({0, 1, 2, 3, 4, 5}));
+    EXPECT_EQ(dfsOrder(g, 0), DynArray<int>({0, 1, 3, 4, 2, 5}));
 }
 
 TEST(EscapeNetworkTraversalTest, BfsDfsOnDisconnectedGraph) {
     Graph g = makeDisconnected();
-    EXPECT_EQ(bfsOrder(g, 0), std::vector<int>({0, 1}));
-    EXPECT_EQ(dfsOrder(g, 2), std::vector<int>({2, 3}));
-    EXPECT_EQ(bfsOrder(g, 4), std::vector<int>({4}));
-    EXPECT_EQ(dfsOrder(g, 4), std::vector<int>({4}));
+    EXPECT_EQ(bfsOrder(g, 0), DynArray<int>({0, 1}));
+    EXPECT_EQ(dfsOrder(g, 2), DynArray<int>({2, 3}));
+    EXPECT_EQ(bfsOrder(g, 4), DynArray<int>({4}));
+    EXPECT_EQ(dfsOrder(g, 4), DynArray<int>({4}));
 }
 
 TEST(EscapeNetworkTraversalTest, BfsDfsOnSingleVertexGraph) {
     Graph g = makeGraph(1);
-    std::vector<TraversalStep> steps;
-    EXPECT_EQ(bfsOrder(g, 0, steps), std::vector<int>({0}));
+    DynArray<TraversalStep> steps;
+    EXPECT_EQ(bfsOrder(g, 0, steps), DynArray<int>({0}));
     ASSERT_EQ(steps.size(), 2u);
     EXPECT_TRUE(steps.back().frontierVertexIds.empty());
-    EXPECT_EQ(dfsOrder(g, 0, steps), std::vector<int>({0}));
+    EXPECT_EQ(dfsOrder(g, 0, steps), DynArray<int>({0}));
     ASSERT_EQ(steps.size(), 2u);
-    EXPECT_EQ(steps.back().visitedVertexIds, std::vector<int>({0}));
+    EXPECT_EQ(steps.back().visitedVertexIds, DynArray<int>({0}));
 }
 
 TEST(EscapeNetworkTraversalTest, InvalidStartReturnsEmpty) {
     Graph g = makeGraph(2);
-    std::vector<TraversalStep> steps;
+    DynArray<TraversalStep> steps;
     EXPECT_TRUE(bfsOrder(g, 7, steps).empty());
     EXPECT_TRUE(steps.empty());
     EXPECT_TRUE(dfsOrder(g, -1).empty());
@@ -95,18 +95,18 @@ TEST(EscapeNetworkTraversalTest, InvalidStartReturnsEmpty) {
 
 TEST(EscapeNetworkTraversalTest, BfsStepStateTracksQueue) {
     Graph g = makeConnectedTree();
-    std::vector<TraversalStep> steps;
-    const std::vector<int> order = bfsOrder(g, 0, steps);
+    DynArray<TraversalStep> steps;
+    const DynArray<int> order = bfsOrder(g, 0, steps);
     ASSERT_EQ(steps.size(), order.size() + 1);
 
     EXPECT_EQ(steps[0].currentVertexId, -1);
-    EXPECT_EQ(steps[0].frontierVertexIds, std::vector<int>({0}));
+    EXPECT_EQ(steps[0].frontierVertexIds, DynArray<int>({0}));
     EXPECT_TRUE(steps[0].visitedVertexIds.empty());
     EXPECT_FALSE(steps[0].label.empty());
 
     EXPECT_EQ(steps[1].currentVertexId, 0);
-    EXPECT_EQ(steps[1].frontierVertexIds, std::vector<int>({1, 2}));
-    EXPECT_EQ(steps[1].visitedVertexIds, std::vector<int>({0}));
+    EXPECT_EQ(steps[1].frontierVertexIds, DynArray<int>({1, 2}));
+    EXPECT_EQ(steps[1].visitedVertexIds, DynArray<int>({0}));
 
     EXPECT_TRUE(steps.back().frontierVertexIds.empty());
     EXPECT_EQ(steps.back().visitedVertexIds, order);
@@ -114,14 +114,14 @@ TEST(EscapeNetworkTraversalTest, BfsStepStateTracksQueue) {
 
 TEST(EscapeNetworkTraversalTest, DfsStepStateTracksStack) {
     Graph g = makeConnectedTree();
-    std::vector<TraversalStep> steps;
-    const std::vector<int> order = dfsOrder(g, 0, steps);
+    DynArray<TraversalStep> steps;
+    const DynArray<int> order = dfsOrder(g, 0, steps);
     ASSERT_EQ(steps.size(), order.size() + 1);
 
     EXPECT_EQ(steps[1].currentVertexId, 0);
-    EXPECT_EQ(steps[1].frontierVertexIds, std::vector<int>({1, 2}));   // top first
+    EXPECT_EQ(steps[1].frontierVertexIds, DynArray<int>({1, 2}));   // top first
     EXPECT_EQ(steps[2].currentVertexId, 1);
-    EXPECT_EQ(steps[2].frontierVertexIds, std::vector<int>({3, 4, 2}));
+    EXPECT_EQ(steps[2].frontierVertexIds, DynArray<int>({3, 4, 2}));
     EXPECT_TRUE(steps.back().frontierVertexIds.empty());
     EXPECT_EQ(steps.back().visitedVertexIds, order);
 }
@@ -146,7 +146,7 @@ TEST(EscapeNetworkDijkstraTest, MultiPathGraphPicksShortest) {
     EXPECT_DOUBLE_EQ(r.dist[2], 1.0);
     EXPECT_DOUBLE_EQ(r.dist[3], 4.0);
     EXPECT_EQ(r.prev[0], -1);
-    EXPECT_EQ(extractPath(r, 3), std::vector<int>({0, 2, 1, 3}));
+    EXPECT_EQ(extractPath(r, 3), DynArray<int>({0, 2, 1, 3}));
 }
 
 TEST(EscapeNetworkDijkstraTest, UnreachableVertex) {
@@ -172,7 +172,7 @@ TEST(EscapeNetworkDijkstraTest, ZeroWeightEdges) {
     EXPECT_FALSE(r.rejectedNegativeWeight);
     EXPECT_DOUBLE_EQ(r.dist[1], 0.0);
     EXPECT_DOUBLE_EQ(r.dist[2], 0.0);
-    EXPECT_EQ(extractPath(r, 2), std::vector<int>({0, 1, 2}));
+    EXPECT_EQ(extractPath(r, 2), DynArray<int>({0, 1, 2}));
 }
 
 TEST(EscapeNetworkDijkstraTest, NegativeWeightIsRejectedWithoutRunning) {
@@ -199,9 +199,9 @@ TEST(EscapeNetworkLevel1_2Test, ScoutsPredefinedGraph) {
     EXPECT_EQ(meta.levelId, 12);
 
     ScoutReport report = Level1_2::scout(g, Level1_2::DEFAULT_START_VERTEX);
-    EXPECT_EQ(report.bfsOrder, std::vector<int>({0, 1, 2, 3}));
-    EXPECT_EQ(report.dfsOrder, std::vector<int>({0, 1, 3, 2}));
-    EXPECT_EQ(report.unreachableVertexIds, std::vector<int>({4, 5}));
+    EXPECT_EQ(report.bfsOrder, DynArray<int>({0, 1, 2, 3}));
+    EXPECT_EQ(report.dfsOrder, DynArray<int>({0, 1, 3, 2}));
+    EXPECT_EQ(report.unreachableVertexIds, DynArray<int>({4, 5}));
     EXPECT_EQ(report.componentCount, 2);
     EXPECT_FALSE(report.connected);
     EXPECT_TRUE(report.hasCycle);
@@ -221,7 +221,7 @@ TEST(EscapeNetworkLevel1_2Test, VerifiesPlayerAnswers) {
     EXPECT_TRUE(Level1_2::verifyCycleAnswer(g, true));
     EXPECT_FALSE(Level1_2::verifyCycleAnswer(g, false));
 
-    std::vector<TraversalStep> steps;
+    DynArray<TraversalStep> steps;
     EXPECT_EQ(Level1_2::runBfs(g, 0, steps).size(), 4u);
     EXPECT_EQ(steps.size(), 5u);
 }
@@ -242,7 +242,7 @@ TEST(EscapeNetworkLevel2_1Test, ComputesFastestEscapeOnPredefinedGraph) {
     EXPECT_FALSE(report.rejectedNegativeWeight);
     EXPECT_TRUE(report.reachable);
     EXPECT_DOUBLE_EQ(report.shortestDistance, 11.0);
-    EXPECT_EQ(report.path, std::vector<int>({0, 2, 1, 3, 4, 5}));
+    EXPECT_EQ(report.path, DynArray<int>({0, 2, 1, 3, 4, 5}));
 }
 
 TEST(EscapeNetworkLevel2_1Test, VerifiesPlayerPath) {
@@ -304,7 +304,7 @@ TEST(EscapeNetworkLevelManagerTest, LoadsLevel1_2And2_1ById) {
 
 TEST(EscapeNetworkStatePanelTest, AppliesTraversalStepAndDistances) {
     Graph g = makeConnectedTree();
-    std::vector<TraversalStep> steps;
+    DynArray<TraversalStep> steps;
     bfsOrder(g, 0, steps);
 
     StatePanel panel;
@@ -316,8 +316,8 @@ TEST(EscapeNetworkStatePanelTest, AppliesTraversalStepAndDistances) {
     EXPECT_EQ(d.totalSteps, 7);
     EXPECT_EQ(d.stepIndex, 1);
     EXPECT_EQ(d.currentVertexId, 0);
-    EXPECT_EQ(d.frontierVertexIds, std::vector<int>({1, 2}));
-    EXPECT_EQ(d.visitedVertexIds, std::vector<int>({0}));
+    EXPECT_EQ(d.frontierVertexIds, DynArray<int>({1, 2}));
+    EXPECT_EQ(d.visitedVertexIds, DynArray<int>({0}));
     EXPECT_EQ(d.label, steps[1].label);
     EXPECT_TRUE(d.distances.empty());
 
@@ -335,8 +335,8 @@ TEST(EscapeNetworkStatePanelTest, AppliesTraversalStepAndDistances) {
 
 namespace {
 
-std::vector<double> edgeWeights(const Graph& g) {
-    std::vector<double> w;
+DynArray<double> edgeWeights(const Graph& g) {
+    DynArray<double> w;
     for (const Edge& e : g.getEdges()) {
         w.push_back(e.weight);
     }
@@ -353,12 +353,12 @@ TEST(EscapeNetworkBellmanFordTest, NegativeWeightsNoCycle) {
     g.addEdge(2, 1, -3.0, 0.0, true);
     g.addEdge(2, 4, 9.0, 0.0, true);
     g.addEdge(3, 4, -2.0, 0.0, true);
-    const std::vector<double> before = edgeWeights(g);
+    const DynArray<double> before = edgeWeights(g);
 
     BellmanFordResult r = bellmanFord(g, 0);
     EXPECT_FALSE(r.hasNegativeCycleReachableFromSource);
-    EXPECT_EQ(r.dist, std::vector<double>({0.0, 4.0, 7.0, 9.0, 7.0}));
-    EXPECT_EQ(extractPath(r, 4), std::vector<int>({0, 2, 1, 3, 4}));
+    EXPECT_EQ(r.dist, DynArray<double>({0.0, 4.0, 7.0, 9.0, 7.0}));
+    EXPECT_EQ(extractPath(r, 4), DynArray<int>({0, 2, 1, 3, 4}));
     EXPECT_EQ(edgeWeights(g), before); // weights untouched
 
     // Dijkstra would refuse this graph; Bellman-Ford must not.
@@ -391,7 +391,7 @@ TEST(EscapeNetworkBellmanFordTest, IgnoresUnreachableNegativeCycle) {
     EXPECT_DOUBLE_EQ(r.dist[2], 1.0);
     EXPECT_EQ(r.dist[3], INF);
     EXPECT_EQ(r.dist[4], INF);
-    EXPECT_EQ(extractPath(r, 2), std::vector<int>({0, 1, 2}));
+    EXPECT_EQ(extractPath(r, 2), DynArray<int>({0, 1, 2}));
 }
 
 TEST(EscapeNetworkBellmanFordTest, UnreachableVertex) {
@@ -420,14 +420,14 @@ TEST(EscapeNetworkLevel2_2Test, TollTrapPredefinedGraph) {
         hasNegative = hasNegative || e.weight < 0.0;
     }
     EXPECT_TRUE(hasNegative);
-    const std::vector<double> before = edgeWeights(g);
+    const DynArray<double> before = edgeWeights(g);
 
     TollRouteReport report = Level2_2::computeTollRoute(
         g, Level2_2::DEFAULT_SOURCE_VERTEX, Level2_2::DEFAULT_TARGET_VERTEX);
     EXPECT_FALSE(report.hasNegativeCycleReachableFromSource);
     EXPECT_TRUE(report.reachable);
     EXPECT_DOUBLE_EQ(report.shortestDistance, 7.0);
-    EXPECT_EQ(report.path, std::vector<int>({0, 2, 1, 3, 4}));
+    EXPECT_EQ(report.path, DynArray<int>({0, 2, 1, 3, 4}));
 
     EXPECT_TRUE(Level2_2::verifyPlayerPath(g, 0, 4, {0, 2, 1, 3, 4}));
     EXPECT_FALSE(Level2_2::verifyPlayerPath(g, 0, 4, {0, 1, 3, 4})); // cost 9
@@ -447,8 +447,8 @@ namespace {
 
 // Verifies that `edges` form an acyclic set and returns the number of
 // connected components they induce over `vertexCount` vertices.
-bool isAcyclic(const std::vector<Edge>& edges, int vertexCount, int& outComponents) {
-    std::vector<int> parent(vertexCount);
+bool isAcyclic(const DynArray<Edge>& edges, int vertexCount, int& outComponents) {
+    DynArray<int> parent(vertexCount);
     for (int i = 0; i < vertexCount; ++i) {
         parent[i] = i;
     }
@@ -471,7 +471,7 @@ bool isAcyclic(const std::vector<Edge>& edges, int vertexCount, int& outComponen
     return true;
 }
 
-double totalWeight(const std::vector<Edge>& edges) {
+double totalWeight(const DynArray<Edge>& edges) {
     double t = 0.0;
     for (const Edge& e : edges) {
         t += e.weight;
@@ -548,7 +548,7 @@ TEST(EscapeNetworkLevel3_2Test, PowerTheDistrictPredefinedGraph) {
     EXPECT_TRUE(isAcyclic(report.mstEdges, g.getVertexCount(), components));
     EXPECT_EQ(components, 1);
 
-    std::vector<int> ids;
+    DynArray<int> ids;
     for (const Edge& e : report.mstEdges) {
         ids.push_back(e.id);
     }
@@ -663,7 +663,7 @@ TEST(EscapeNetworkLevel3_1Test, BuildTheTunnelPredefinedGraph) {
     EXPECT_TRUE(isAcyclic(report.mstEdges, g.getVertexCount(), components));
     EXPECT_EQ(components, 1);
 
-    std::vector<int> ids;
+    DynArray<int> ids;
     for (const Edge& e : report.mstEdges) {
         ids.push_back(e.id);
     }
@@ -739,7 +739,7 @@ TEST(EscapeNetworkKahnTopoSortTest, EmptyAndSingleVertexGraphs) {
     Graph one = makeGraph(1);
     TopoSortResult r1 = kahnTopoSort(one);
     EXPECT_FALSE(r1.hasCycle);
-    EXPECT_EQ(r1.order, std::vector<int>({0}));
+    EXPECT_EQ(r1.order, DynArray<int>({0}));
 }
 
 TEST(EscapeNetworkLevel4_1Test, ScheduleTheHeistPredefinedDag) {
@@ -853,7 +853,7 @@ TEST(EscapeNetworkLevel4_2Test, CrewAssignmentPredefinedGraph) {
     EXPECT_TRUE(Level4_2::verifyCrewSplit(g, report.color));
 
     // Inverted team labels are equally valid; same-team conflict is rejected.
-    std::vector<int> flipped = report.color;
+    DynArray<int> flipped = report.color;
     for (int& c : flipped) {
         c = 1 - c;
     }
@@ -879,7 +879,7 @@ TEST(EscapeNetworkBridgeArticulationTest, SimplePathAllEdgesAreBridgesAndInterna
     EXPECT_EQ(r.bridges[0].id, e0);
     EXPECT_EQ(r.bridges[1].id, e1);
     EXPECT_EQ(r.bridges[2].id, e2);
-    EXPECT_EQ(r.articulationPoints, std::vector<int>({1, 2}));
+    EXPECT_EQ(r.articulationPoints, DynArray<int>({1, 2}));
 }
 
 TEST(EscapeNetworkBridgeArticulationTest, CycleHasNoBridgesAndNoArticulationPoints) {
@@ -922,7 +922,7 @@ TEST(EscapeNetworkBridgeArticulationTest, RootWithMultipleChildrenAndParallelEdg
 
     BridgeArticulationResult rBowtie = findBridgesAndArticulationPoints(bowtie);
     EXPECT_TRUE(rBowtie.bridges.empty());
-    EXPECT_EQ(rBowtie.articulationPoints, std::vector<int>({0}));
+    EXPECT_EQ(rBowtie.articulationPoints, DynArray<int>({0}));
 
     // Parallel edges between 0 and 1, plus single bridge 1-2:
     // Skipping parent edge by edgeId ensures parallel edges 0-1 are NOT bridges.
@@ -934,7 +934,7 @@ TEST(EscapeNetworkBridgeArticulationTest, RootWithMultipleChildrenAndParallelEdg
     BridgeArticulationResult rParallel = findBridgesAndArticulationPoints(parallel);
     ASSERT_EQ(rParallel.bridges.size(), 1u);
     EXPECT_EQ(rParallel.bridges[0].id, bridgeId);
-    EXPECT_EQ(rParallel.articulationPoints, std::vector<int>({1}));
+    EXPECT_EQ(rParallel.articulationPoints, DynArray<int>({1}));
 }
 
 TEST(EscapeNetworkLevel5_1Test, FindTheWeakPointPredefinedGraph) {
@@ -949,7 +949,7 @@ TEST(EscapeNetworkLevel5_1Test, FindTheWeakPointPredefinedGraph) {
     ASSERT_EQ(report.bridges.size(), 2u);
     EXPECT_EQ(report.bridges[0].id, 5);
     EXPECT_EQ(report.bridges[1].id, 6);
-    EXPECT_EQ(report.articulationPoints, std::vector<int>({3, 4}));
+    EXPECT_EQ(report.articulationPoints, DynArray<int>({3, 4}));
 
     EXPECT_TRUE(Level5_1::verifyWeakPoints(g, {6, 5}, {4, 3})); // order-independent
     EXPECT_FALSE(Level5_1::verifyWeakPoints(g, {5}, {3, 4}));
@@ -1009,7 +1009,7 @@ TEST(EscapeNetworkValidatorTest, Level1_2AcceptsValidAndRejectsInvalid) {
     EXPECT_FALSE(validator.validateSubmission(g, {0, 2, 1, 3}).valid);
 
     validator.configure(12, 0, -1, Validator::MODE_DFS);
-    const std::vector<int> expectedDfs = dfsOrder(g, 0);
+    const DynArray<int> expectedDfs = dfsOrder(g, 0);
     EXPECT_TRUE(validator.validateSubmission(g, expectedDfs).valid);
     EXPECT_FALSE(validator.validateSubmission(g, {0, 1, 2}).valid);
 
@@ -1072,7 +1072,7 @@ TEST(EscapeNetworkValidatorTest, Level3_1AcceptsValidAndRejectsInvalid) {
     ASSERT_TRUE(Level3_1::loadPredefinedGraph(g, meta, err)) << err;
 
     TunnelPlanReport plan = Level3_1::computeTunnelPlan(g);
-    std::vector<int> mstEdgeIds;
+    DynArray<int> mstEdgeIds;
     mstEdgeIds.reserve(plan.mstEdges.size());
     for (const Edge& e : plan.mstEdges) {
         mstEdgeIds.push_back(e.id);

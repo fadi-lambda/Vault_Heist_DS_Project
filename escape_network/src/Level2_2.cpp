@@ -33,7 +33,7 @@ TollRouteReport Level2_2::computeTollRoute(const Graph& graph, int sourceVertexI
 bool Level2_2::verifyPlayerPath(const Graph& graph,
                                 int sourceVertexId,
                                 int targetVertexId,
-                                const std::vector<int>& path) {
+                                const DynArray<int>& path) {
     if (path.empty() || path.front() != sourceVertexId || path.back() != targetVertexId) {
         return false;
     }

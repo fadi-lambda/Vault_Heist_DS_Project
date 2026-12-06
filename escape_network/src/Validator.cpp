@@ -234,8 +234,8 @@ ValidationResult Validator::validateStep(const Graph& graph, int id) const {
     // -------------------------------------------------------------------------
     if (activeLevelId_ == Level1_2::LEVEL_ID) {
         const int start = (sourceVertexId_ >= 0) ? sourceVertexId_ : Level1_2::DEFAULT_START_VERTEX;
-        std::vector<TraversalStep> steps;
-        const std::vector<int> expected = (mode_ == MODE_DFS)
+        DynArray<TraversalStep> steps;
+        const DynArray<int> expected = (mode_ == MODE_DFS)
             ? Level1_2::runDfs(graph, start, steps)
             : Level1_2::runBfs(graph, start, steps);
 
@@ -456,7 +456,7 @@ ValidationResult Validator::validateStep(const Graph& graph, int id) const {
 }
 
 ValidationResult Validator::validateSubmission(const Graph& graph,
-                                               const std::vector<int>& sequence) const {
+                                               const DynArray<int>& sequence) const {
     if (activeLevelId_ == 0) {
         return ValidationResult{false, "No active level configured for validation"};
     }
@@ -473,7 +473,7 @@ ValidationResult Validator::validateSubmission(const Graph& graph,
             if (!graph.hasVertex(sourceVertexId_)) {
                 return ValidationResult{false, "Invalid vertex ID for Level 1.1"};
             }
-            const std::vector<int> expectedNeighbors = Level1_1::getNeighborList(graph, sourceVertexId_);
+            const DynArray<int> expectedNeighbors = Level1_1::getNeighborList(graph, sourceVertexId_);
             if (sequence == expectedNeighbors) {
                 return ValidationResult{true, "Neighbor list matches vertex adjacency"};
             }
@@ -610,8 +610,8 @@ ValidationResult Validator::validateSubmission(const Graph& graph,
             return ValidationResult{false, "Invalid weak-point submission format"};
         }
         const int bCount = sequence[0];
-        std::vector<int> bridges(sequence.begin() + 1, sequence.begin() + 1 + bCount);
-        std::vector<int> aps(sequence.begin() + 1 + bCount, sequence.end());
+        DynArray<int> bridges(sequence.begin() + 1, sequence.begin() + 1 + bCount);
+        DynArray<int> aps(sequence.begin() + 1 + bCount, sequence.end());
         return validateWeakPoints(graph, bridges, aps);
     }
 
@@ -624,7 +624,7 @@ ValidationResult Validator::validateSubmission(const Graph& graph,
             return ValidationResult{false, "Empty max-flow submission"};
         }
         const double flowVal = static_cast<double>(sequence[0]);
-        std::vector<int> cutIds(sequence.begin() + 1, sequence.end());
+        DynArray<int> cutIds(sequence.begin() + 1, sequence.end());
         return validateMaxFlow(graph, flowVal, cutIds);
     }
 
@@ -646,8 +646,8 @@ ValidationResult Validator::validateCycleAnswer(const Graph& graph, bool answer)
 }
 
 ValidationResult Validator::validateWeakPoints(const Graph& graph,
-                                               const std::vector<int>& bridgeEdgeIds,
-                                               const std::vector<int>& articulationVertexIds) const {
+                                               const DynArray<int>& bridgeEdgeIds,
+                                               const DynArray<int>& articulationVertexIds) const {
     if (Level5_1::verifyWeakPoints(graph, bridgeEdgeIds, articulationVertexIds)) {
         return ValidationResult{true, "Exact bridge and articulation point sets verified"};
     }
@@ -656,7 +656,7 @@ ValidationResult Validator::validateWeakPoints(const Graph& graph,
 
 ValidationResult Validator::validateMaxFlow(const Graph& graph,
                                             double playerMaxFlow,
-                                            const std::vector<int>& playerCutEdgeIds) const {
+                                            const DynArray<int>& playerCutEdgeIds) const {
     const int src = (sourceVertexId_ >= 0) ? sourceVertexId_ : Level5_2::DEFAULT_SOURCE_VERTEX;
     const int dst = (targetVertexId_ >= 0) ? targetVertexId_ : Level5_2::DEFAULT_TARGET_VERTEX;
     if (Level5_2::verifyEscapeCapacity(graph, src, dst, playerMaxFlow, playerCutEdgeIds)) {
