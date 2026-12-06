@@ -180,3 +180,68 @@ cmake --build . --target Vault_Heist_Benchmarks
 | **3. Written Report** | `report/Vault_Heist_Report.md`, `report/Vault_Heist_Report.pdf` | System architecture, Save/Load system, complexity proofs, benchmarks, 35 UI screenshots |
 | **4. Level Data Files & Guide** | `levels/act1/`–`levels/act4/`, `docs/LEVEL_CREATION_GUIDE.md` | 20 JSON level data files + guide to authoring levels |
 | **Benchmarking Suite** | `benchmarks/BenchmarkSuite.cpp`, `src/benchmark/Benchmark.cpp` | Standalone & integrated benchmarks measuring BST vs AVL & Heap Sort |
+
+---
+
+## 6. Deliverable 2: Vault Heist — Escape Network (Graphs & Network Algorithms)
+
+**Escape Network** is the Deliverable 2 campaign module built on graphs and network algorithms. It ships as a standalone executable (`VaultHeist_EscapeNetwork`) alongside a unified launcher (`VaultHeistLauncher`) that lets you launch either Deliverable 1 (*The Living Vault*) or Deliverable 2 (*Escape Network*), plus an independent 73-test GoogleTest suite (`EscapeNetwork_Tests`).
+
+### 6.1 Campaign Overview (5 Acts, 10 Missions)
+* **Act 1 — City Blueprint & Reconnaissance**: `1.1 Map the City` (Adjacency-List Representation, Degree/Connectivity/Cycle Inspection) and `1.2 Scout the Districts` (BFS & DFS Traversals with live Queue/Stack State Panel).
+* **Act 2 — Shortest-Path Escape**: `2.1 Fastest Escape` (Dijkstra's Algorithm with binary min-heap and strict negative-weight rejection) and `2.2 Toll Trap` (Bellman-Ford with negative edge weights and reachable-only negative-cycle detection).
+* **Act 3 — Minimum Spanning Networks**: `3.1 Build the Tunnel` (Kruskal's MST + Union-Find with path compression & union by rank) and `3.2 Power the District` (Prim's MST with binary min-heap).
+* **Act 4 — Scheduling & Crew Partitioning**: `4.1 Schedule the Heist` (Kahn's Topological Sort on DAGs with cycle detection) and `4.2 Crew Assignment` (Bipartite 2-Coloring across all components).
+* **Act 5 — Vulnerability & Extraction Capacity**: `5.1 Find the Weak Point` (Tarjan's DFS Low-Link Bridges & Articulation Points) and `5.2 Max Escape Flow` (Edmonds-Karp Maximum Flow & Min-Cut Verification).
+
+### 6.2 How to Build & Run (Deliverable 2 & Launcher)
+Using the existing CMake + Ninja + vcpkg (`x64-debug`) toolchain from Developer PowerShell for VS 2022:
+```powershell
+cd out\build\x64-debug
+
+# Build Deliverable 2 game, Unified Launcher, and Deliverable 2 unit tests:
+cmake --build . --target VaultHeist_EscapeNetwork
+cmake --build . --target VaultHeistLauncher
+cmake --build . --target EscapeNetwork_Tests
+
+# Run Unified Launcher (select Deliverable 1 or Deliverable 2):
+.\VaultHeistLauncher.exe
+
+# Or run Escape Network directly:
+.\VaultHeist_EscapeNetwork.exe
+
+# Run Deliverable 2 Unit Test Suite (73 tests across 25 suites):
+.\escape_network\tests\EscapeNetwork_Tests.exe
+```
+*(In Visual Studio IDE, select `VaultHeistLauncher.exe` or `VaultHeist_EscapeNetwork.exe` as the startup target under `x64-Debug` and press **F5**.)*
+
+### 6.3 Escape Network Controls
+* **Mouse Left-Click on Canvas**: Select vertices or edges to construct your answer (traversal order, shortest path, MST edges, topological sequence, 2-coloring, bridges/articulation points, or min-cut edges).
+* **[R] / Click `Run [R]`**: Automatically animate the active mission's algorithm step-by-step on the graph canvas and State Panel.
+* **[Space] or [S] / Click `Step [S]` or `Submit [S]`**: Advance the algorithm visualization by one step (`Step`), or validate and submit your current selection (`Submit`) once you have selected vertices/edges or finished stepping.
+* **[Backspace] / Click `Restart`**: Reset the active mission's simulation, selections, and heat/mistake counters.
+* **[H] / Click `Hint [H]`**: Cycle through stage-specific hints from the active level's JSON metadata.
+* **[T] / Click `Mode: BFS [T]` / `Mode: DFS [T]`** *(Level 1.2 only)*: Toggle between Breadth-First Search and Depth-First Search modes.
+* **[Esc] / Click `Campaign Map [Esc]`**: Return from Level Play or Mission Debrief to the Campaign Map (or from Campaign Map to the Main Menu).
+* **Settings & Save Persistence**: Campaign progress (mission completions and 0–3 star ratings) is saved automatically to `escape_network_save.dat` (separate from D1's `savegame.dat`), and audio volume / Blueprint Grid / node-badge toggles persist in `vault_settings.json`.
+
+### 6.4 `escape_network/` Folder Structure
+```text
+escape_network/
+├── include/                    # Decoupled headers: Graph, GraphAlgorithms, UnionFind,
+│                               #   Level1_1..Level5_2, LevelManager, Json, Validator,
+│                               #   ScoreManager, SaveManager, StatePanel, Renderer
+├── src/                        # Implementations + SFML 3 application entry (main.cpp)
+├── levels/                     # 10 JSON mission data files (level_1_1.json .. level_5_2.json)
+├── tests/                      # GoogleTest suite (GraphTests.cpp, GraphAlgorithmsTests.cpp)
+└── report/                     # D2 submission artifacts:
+    ├── EscapeNetwork_Report.md # 4–6 page Deliverable 2 technical report (Markdown)
+    ├── EscapeNetwork_Report.pdf# Rendered PDF report (5 pages)
+    ├── TestChecklist.md        # Real Input/Expected/Actual/Pass-Fail checklist (73/73 PASS)
+    ├── act1/                   # §7.2 screenshots: BFS & DFS (4 stages each)
+    ├── act2/                   # §7.2 screenshots: Dijkstra & Bellman-Ford (4 stages each)
+    ├── act3_1/                 # §7.2 screenshots: Kruskal + Union-Find (4 stages)
+    ├── act3_2/                 # §7.2 screenshots: Prim's MST (4 stages)
+    ├── act4/                   # §7.2 screenshots: Kahn's Topo Sort & Bipartite (4 stages each)
+    └── act5/                   # §7.2 screenshots: Bridges/AP & Edmonds-Karp (4 stages each)
+```

@@ -109,7 +109,8 @@ struct CanvasCamera {
           zoom(1.0f), panning(false), lastPanPixel(0, 0),
           lastClickPixel(0, 0), hasLastClick(false), cachedPct(-1) {}
 
-    void init(float rx, float ry, float rw, float rh, float winW, float winH) {
+    void init(float rx, float ry, float rw, float rh, float winW, float winH,
+              const sf::FloatRect& parentVp = sf::FloatRect({0.f, 0.f}, {1.f, 1.f})) {
         rectX = rx; rectY = ry; rectW = rw; rectH = rh;
         zoom = 1.0f;
         panning = false;
@@ -117,7 +118,11 @@ struct CanvasCamera {
         cachedPct = -1;
         view.setCenter({rx + rw * 0.5f, ry + rh * 0.5f});
         view.setSize({rw, rh});
-        view.setViewport(sf::FloatRect({rx / winW, ry / winH}, {rw / winW, rh / winH}));
+        const float vx = parentVp.position.x + (rx / winW) * parentVp.size.x;
+        const float vy = parentVp.position.y + (ry / winH) * parentVp.size.y;
+        const float vw = (rw / winW) * parentVp.size.x;
+        const float vh = (rh / winH) * parentVp.size.y;
+        view.setViewport(sf::FloatRect({vx, vy}, {vw, vh}));
     }
 
     void reset() {
@@ -139,8 +144,10 @@ struct CanvasCamera {
         return px >= rectX && px <= rectX + rectW && py >= rectY && py <= rectY + rectH;
     }
 
-    bool handleZoom(const sf::RenderWindow& window, sf::Vector2i pixelPos, float wheelDelta) {
-        if (!containsPixel(static_cast<float>(pixelPos.x), static_cast<float>(pixelPos.y))) return false;
+    bool handleZoom(const sf::RenderWindow& window, sf::Vector2i pixelPos, float wheelDelta,
+                    const sf::View& logicalView) {
+        sf::Vector2f logicalPos = window.mapPixelToCoords(pixelPos, logicalView);
+        if (!containsPixel(logicalPos.x, logicalPos.y)) return false;
         sf::Vector2f beforeWorld = window.mapPixelToCoords(pixelPos, view);
         float factor = (wheelDelta > 0.f) ? 1.15f : (1.f / 1.15f);
         zoom = clampFloat(zoom * factor, 0.35f, 3.0f);
@@ -150,6 +157,10 @@ struct CanvasCamera {
         clampCenter();
         cachedPct = -1;
         return true;
+    }
+
+    bool handleZoom(const sf::RenderWindow& window, sf::Vector2i pixelPos, float wheelDelta) {
+        return handleZoom(window, pixelPos, wheelDelta, window.getView());
     }
 
     bool checkDoubleClick(sf::Vector2i pixelPos) {
@@ -172,6 +183,15 @@ struct CanvasCamera {
         return cachedLabel;
     }
 };
+
+// Stretch-fill fullscreen view: maps the logical canvas across the full window
+// viewport (0,0 to 1,1) with zero black bars on any monitor aspect ratio.
+static inline sf::View makeLetterboxView(float logicalW, float logicalH,
+                                         unsigned int /*winW*/, unsigned int /*winH*/) {
+    sf::View view(sf::FloatRect({0.f, 0.f}, {logicalW, logicalH}));
+    view.setViewport(sf::FloatRect({0.f, 0.f}, {1.f, 1.f}));
+    return view;
+}
 
 // Real AVLTree helpers for Act 3 (Levels 3.1 - 3.5)
 static void updateAvlSubtreeMetadata(AVLTree& tree, AVLNode* node) {

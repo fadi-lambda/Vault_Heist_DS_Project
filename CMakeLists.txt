@@ -80,5 +80,48 @@ if(MSVC)
     target_compile_options(Vault_Heist_Benchmarks PRIVATE /Z7 /EHsc)
 endif()
 
+# Deliverable 02: Escape Network
+file(GLOB ESCAPE_NETWORK_SOURCES CONFIGURE_DEPENDS
+    "escape_network/src/*.cpp"
+)
+
+add_executable(VaultHeist_EscapeNetwork
+    ${ESCAPE_NETWORK_SOURCES}
+)
+
+target_include_directories(VaultHeist_EscapeNetwork
+    PRIVATE escape_network/include
+)
+
+if(MSVC)
+    target_compile_options(VaultHeist_EscapeNetwork PRIVATE /Z7 /EHsc)
+endif()
+
+target_link_libraries(VaultHeist_EscapeNetwork
+    PRIVATE SFML::Graphics SFML::Audio
+)
+
+# Launcher (thin 4th executable)
+file(GLOB LAUNCHER_SOURCES CONFIGURE_DEPENDS
+    "launcher/src/*.cpp"
+)
+
+add_executable(VaultHeistLauncher
+    ${LAUNCHER_SOURCES}
+)
+
+target_include_directories(VaultHeistLauncher
+    PRIVATE launcher/include include
+)
+
+if(MSVC)
+    target_compile_options(VaultHeistLauncher PRIVATE /Z7 /EHsc)
+endif()
+
+target_link_libraries(VaultHeistLauncher
+    PRIVATE SFML::Graphics SFML::Audio
+)
+
 # Tests
 add_subdirectory(tests)
+add_subdirectory(escape_network/tests)
