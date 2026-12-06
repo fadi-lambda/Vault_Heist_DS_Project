@@ -84,6 +84,12 @@ public:
     }
 };
 
+static inline void swapInt(int& a, int& b) {
+    int t = a;
+    a = b;
+    b = t;
+}
+
 // QuickSort for sorting benchmark comparison
 void quickSort(int* arr, int low, int high, long long& comparisons, long long& swaps) {
     if (low < high) {
@@ -93,11 +99,11 @@ void quickSort(int* arr, int low, int high, long long& comparisons, long long& s
             comparisons++;
             if (arr[j] <= pivot) {
                 i++;
-                std::swap(arr[i], arr[j]);
+                swapInt(arr[i], arr[j]);
                 swaps++;
             }
         }
-        std::swap(arr[i + 1], arr[high]);
+        swapInt(arr[i + 1], arr[high]);
         swaps++;
         int pi = i + 1;
         quickSort(arr, low, pi - 1, comparisons, swaps);
@@ -151,14 +157,18 @@ int main() {
         // B. Random input
         SimpleBST bstRandom;
         AVLTree avlRandom;
-        std::vector<int> randVals(n);
+        int* randVals = new int[n];
         for (int i = 0; i < n; ++i) randVals[i] = i + 1;
-        std::shuffle(randVals.begin(), randVals.end(), rng);
-
-        for (int v : randVals) {
-            bstRandom.insert(v);
-            avlRandom.insert(v);
+        for (int i = n - 1; i > 0; --i) {
+            int j = static_cast<int>(rng() % static_cast<unsigned int>(i + 1));
+            swapInt(randVals[i], randVals[j]);
         }
+
+        for (int i = 0; i < n; ++i) {
+            bstRandom.insert(randVals[i]);
+            avlRandom.insert(randVals[i]);
+        }
+        delete[] randVals;
         std::cout << "| " << n << " | Random Permutation | " << bstRandom.getHeight()
                   << " | " << avlRandom.getHeight() << " | " << minH << " |\n";
     }
@@ -172,7 +182,7 @@ int main() {
     std::cout << "|-----------|------------|-----------------|--------------------------|\n";
 
     int nSearch = 10000;
-    std::vector<int> searchKeys(nSearch);
+    int* searchKeys = new int[nSearch];
     for (int i = 0; i < nSearch; ++i) searchKeys[i] = (rng() % 15000) + 1;
 
     // AVL Tree on Random
@@ -180,9 +190,10 @@ int main() {
     for (int i = 1; i <= nSearch; ++i) avlSearchTree.insert(i);
 
     auto tStart = std::chrono::high_resolution_clock::now();
-    for (int k : searchKeys) avlSearchTree.search(k);
+    for (int i = 0; i < nSearch; ++i) avlSearchTree.search(searchKeys[i]);
     auto tEnd = std::chrono::high_resolution_clock::now();
     double avlSearchTime = std::chrono::duration<double, std::milli>(tEnd - tStart).count();
+    delete[] searchKeys;
 
     std::cout << "| AVL Tree | Sorted | " << std::fixed << std::setprecision(2) << avlSearchTime << " ms | ~" << static_cast<int>(std::log2(nSearch)) << " |\n";
 

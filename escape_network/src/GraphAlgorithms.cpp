@@ -1,7 +1,6 @@
 #include "GraphAlgorithms.h"
 #include "UnionFind.h"
 
-#include <algorithm>
 #include <deque>
 #include <functional>
 #include <limits>
@@ -11,6 +10,45 @@
 namespace EscapeNetwork {
 
 namespace {
+
+template <typename Compare>
+void mergeSortEdgesRange(std::vector<Edge>& arr, std::vector<Edge>& buf,
+                         size_t left, size_t right, Compare comp) {
+    if (right - left <= 1) {
+        return;
+    }
+    const size_t mid = left + (right - left) / 2;
+    mergeSortEdgesRange(arr, buf, left, mid, comp);
+    mergeSortEdgesRange(arr, buf, mid, right, comp);
+    size_t i = left;
+    size_t j = mid;
+    size_t k = left;
+    while (i < mid && j < right) {
+        if (comp(arr[j], arr[i])) {
+            buf[k++] = arr[j++];
+        } else {
+            buf[k++] = arr[i++];
+        }
+    }
+    while (i < mid) {
+        buf[k++] = arr[i++];
+    }
+    while (j < right) {
+        buf[k++] = arr[j++];
+    }
+    for (size_t idx = left; idx < right; ++idx) {
+        arr[idx] = buf[idx];
+    }
+}
+
+template <typename Compare>
+void mergeSortEdges(std::vector<Edge>& arr, Compare comp) {
+    if (arr.size() <= 1) {
+        return;
+    }
+    std::vector<Edge> buf(arr.size());
+    mergeSortEdgesRange(arr, buf, 0, arr.size(), comp);
+}
 
 std::string vertexName(const Graph& graph, int vertexId) {
     const Vertex* v = graph.getVertex(vertexId);
@@ -382,7 +420,7 @@ KruskalResult kruskal(const Graph& graph) {
         sortedEdges.push_back(e);
     }
 
-    std::sort(sortedEdges.begin(), sortedEdges.end(), [](const Edge& a, const Edge& b) {
+    mergeSortEdges(sortedEdges, [](const Edge& a, const Edge& b) {
         if (a.weight != b.weight) {
             return a.weight < b.weight;
         }
@@ -585,7 +623,7 @@ BridgeArticulationResult findBridgesAndArticulationPoints(const Graph& graph) {
         }
     }
 
-    std::sort(result.bridges.begin(), result.bridges.end(), [](const Edge& a, const Edge& b) {
+    mergeSortEdges(result.bridges, [](const Edge& a, const Edge& b) {
         return a.id < b.id;
     });
     for (int v = 0; v < n; ++v) {
@@ -621,8 +659,10 @@ MaxFlowResult edmondsKarp(const Graph& graph, int sourceVertexId, int sinkVertex
     std::vector<int> parentEdgeIdx(n, -1);
 
     while (true) {
-        std::fill(parentV.begin(), parentV.end(), -1);
-        std::fill(parentEdgeIdx.begin(), parentEdgeIdx.end(), -1);
+        for (int i = 0; i < n; ++i) {
+            parentV[i] = -1;
+            parentEdgeIdx[i] = -1;
+        }
 
         std::queue<int> q;
         parentV[sourceVertexId] = sourceVertexId;

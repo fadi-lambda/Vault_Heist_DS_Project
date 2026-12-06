@@ -1,8 +1,22 @@
 #include "Level5_1.h"
 
-#include <algorithm>
-
 namespace EscapeNetwork {
+
+namespace {
+
+void sortInts(std::vector<int>& arr) {
+    for (size_t i = 1; i < arr.size(); ++i) {
+        int key = arr[i];
+        size_t j = i;
+        while (j > 0 && arr[j - 1] > key) {
+            arr[j] = arr[j - 1];
+            --j;
+        }
+        arr[j] = key;
+    }
+}
+
+} // namespace
 
 bool Level5_1::loadPredefinedGraph(Graph& outGraph, LevelMetadata& outMeta, std::string& err) {
     LevelManager manager;
@@ -32,10 +46,10 @@ bool Level5_1::verifyWeakPoints(const Graph& graph,
     for (const Edge& e : truth.bridges) {
         expectedBridges.push_back(e.id);
     }
-    std::sort(expectedBridges.begin(), expectedBridges.end());
+    sortInts(expectedBridges);
 
     std::vector<int> actualBridges = bridgeEdgeIds;
-    std::sort(actualBridges.begin(), actualBridges.end());
+    sortInts(actualBridges);
     for (size_t i = 0; i < actualBridges.size(); ++i) {
         if (!graph.getEdge(actualBridges[i])) {
             return false;
@@ -49,10 +63,10 @@ bool Level5_1::verifyWeakPoints(const Graph& graph,
     }
 
     std::vector<int> expectedAps = truth.articulationPoints;
-    std::sort(expectedAps.begin(), expectedAps.end());
+    sortInts(expectedAps);
 
     std::vector<int> actualAps = articulationVertexIds;
-    std::sort(actualAps.begin(), actualAps.end());
+    sortInts(actualAps);
     for (size_t i = 0; i < actualAps.size(); ++i) {
         if (!graph.hasVertex(actualAps[i])) {
             return false;
